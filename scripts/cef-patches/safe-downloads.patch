@@ -73,7 +73,7 @@ diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/b
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/common/pref_names.h"
  #include "components/prefs/pref_service.h"
-@@ -108,8 +110,159 @@
+@@ -108,8 +110,146 @@
    target_info.target_path = path;
    target_info.intermediate_path = path;
    std::move(callback).Run(std::move(target_info));
@@ -171,19 +171,6 @@ diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/b
 +
 +void NicheSendSafety(CefRefPtr<CefBrowserHostBase> browser,
 +                     DownloadItem* item) {
-+  // Niche (Option A, privacy-first): with Safe Browsing disabled, Chromium falls
-+  // back to DANGEROUS_FILE for normal macOS installers (.dmg/.pkg) that macOS
-+  // Quarantine/Gatekeeper/XProtect already verify. Auto-validate those while
-+  // keeping insecure HTTP and explicit malware/uncommon/policy warnings held.
-+  if (item->GetState() == DownloadItem::IN_PROGRESS &&
-+      item->GetDangerType() == download::DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE &&
-+      !item->IsInsecure()) {
-+    Profile* profile = Profile::FromBrowserContext(browser->GetBrowserContext());
-+    if (profile && !profile->GetPrefs()->GetBoolean("safebrowsing.enabled")) {
-+      item->ValidateDangerousDownload();
-+      return;
-+    }
-+  }
 +  // Interrupted, or cancelled before it had a path (an insecure download on a
 +  // secure page that Chrome drops without listing it, SILENT_BLOCK).
 +  const bool blocked =
@@ -233,7 +220,7 @@ diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/b
  // CefBeforeDownloadCallback implementation.
  class CefBeforeDownloadCallbackImpl : public CefBeforeDownloadCallback {
   public:
-@@ -196,17 +349,23 @@
+@@ -196,17 +336,23 @@
        }
      }
  
@@ -258,7 +245,7 @@ diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/b
                                   download::DownloadTargetCallback callback) {
      if (!manager) {
        return;
-@@ -241,16 +400,19 @@
+@@ -241,16 +387,19 @@
              params,
              base::BindOnce(
                  &CefBeforeDownloadCallbackImpl::ChooseDownloadPathCallback,
@@ -280,7 +267,7 @@ diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/b
        download::DownloadTargetCallback callback,
        const std::vector<base::FilePath>& file_paths) {
      DCHECK_LE(file_paths.size(), (size_t)1);
-@@ -261,7 +423,9 @@
+@@ -261,7 +410,9 @@
      }
  
      // The download will be cancelled if |path| is empty.
@@ -291,7 +278,7 @@ diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/b
    }
  
    base::WeakPtr<DownloadManager> manager_;
-@@ -398,6 +562,7 @@
+@@ -398,6 +549,7 @@
      CefRefPtr<CefDownloadItemCallback> callback(new CefDownloadItemCallbackImpl(
          manager_ptr_factory_.GetWeakPtr(), download->GetId()));
  
