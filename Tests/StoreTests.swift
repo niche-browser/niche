@@ -74,6 +74,7 @@ enum StoreTests {
         scheduledWorkRunsWithItsHandleLetGo()
         oneWindowAtLaunch()
         newWindowsFollowTheTabLayout()
+        combiningSplitTabIntoFolderStaysOutOfSplit()
         print("Store: \(checks) checks passed")
     }
 
@@ -1993,6 +1994,24 @@ enum StoreTests {
         let seen = repeated
         RunLoop.main.run(until: Date().addingTimeInterval(0.08))
         expect(repeated == seen, "and not after")
+    }
+
+    @MainActor
+    private static func combiningSplitTabIntoFolderStaysOutOfSplit() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let sid = store.focusedSpaceID
+        let pinned = store.space(sid)!.pinnedContainerID
+        let a = store.createTab(url: "https://a.example/", in: sid, pinned: true, select: false)
+        let b = store.createTab(url: "https://b.example/", in: sid, pinned: true, select: false)
+        let c = store.createTab(url: "https://c.example/", in: sid, pinned: true, select: false)
+        _ = store.createSplit(with: [a.id, b.id])
+        let folder = store.createFolder(combining: a.id, with: c.id, named: "Grouped")
+        expect(folder != nil, "combining a split tab with another tab creates a folder")
+        if let folder {
+            expect(folder.parentID == pinned, "the new folder sits in the pinned container, not inside the split")
+            expect(store.item(folder.parentID ?? UUID())?.isSplit != true, "folder parent is never a split")
+        }
+        expect(store.integrityProblems().isEmpty, "sidebar tree stays valid after combining a split tab into a folder")
     }
 
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {

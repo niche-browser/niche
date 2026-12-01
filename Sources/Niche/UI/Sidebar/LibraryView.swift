@@ -1044,7 +1044,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
             download = nil
             image = NSWorkspace.shared.icon(for: UTType(filenameExtension: (l.name as NSString).pathExtension) ?? .data)
             // Beside the row's buttons there is room for one thing (as in the tray).
-            detail.stringValue = DownloadRow.subtitle(l.row, now: Date(), detail: hovering ? .brief : .compact)
+            let showActions = hovering || DownloadSafetyPolicy.alwaysShowsActions(for: l.row)
+            detail.stringValue = DownloadRow.subtitle(l.row, now: Date(), detail: showActions ? .brief : .compact)
             switch l.row {
             case .downloading: progress.show(.running(l.fraction))
             case .paused: progress.show(.paused(l.fraction ?? 0))
@@ -1080,7 +1081,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
                 guard let listed = self?.listed else { return }
                 DownloadHistory.shared.perform(action, on: listed)
             }
-            b.isHidden = !hovering
+            let alwaysShow = listed.map { DownloadSafetyPolicy.alwaysShowsActions(for: $0.state) } ?? false
+            b.isHidden = !(hovering || alwaysShow)
             card.addSubview(b)
             return b
         }
@@ -1096,7 +1098,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     private func refreshHover() {
         card.layer?.backgroundColor = (hovering ? colors.hoverFill : .clear).cgColor
         if case .live(let l)? = listed {
-            detail.stringValue = DownloadRow.subtitle(l.row, now: Date(), detail: hovering ? .brief : .compact)
+            let showActions = hovering || DownloadSafetyPolicy.alwaysShowsActions(for: l.row)
+            detail.stringValue = DownloadRow.subtitle(l.row, now: Date(), detail: showActions ? .brief : .compact)
         }
     }
 
@@ -1120,16 +1123,18 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         restoreButton.frame = NSRect(x: card.bounds.width - 14 - 24, y: (h - 24) / 2, width: 24, height: 24)
         binButton.frame = restoreButton.frame.offsetBy(dx: -34, dy: 0)
         // A download's buttons, at the card's right under the pointer.
+        let alwaysShowActions = listed.map { DownloadSafetyPolicy.alwaysShowsActions(for: $0.state) } ?? false
+        let showDownloadActions = hovering || alwaysShowActions
         let side = Design.Space.controlCompact
         var bx = card.bounds.width - Design.Space.m
         for b in actionButtons.reversed() {
-            b.isHidden = !hovering
+            b.isHidden = !showDownloadActions
             bx -= side
             b.frame = NSRect(x: bx, y: (h - side) / 2, width: side, height: side)
             bx -= Design.Space.xxs
         }
         var right = showsButtons ? binButton.frame.minX - 8 : card.bounds.width - 18
-        if hovering, let first = actionButtons.first { right = first.frame.minX - Design.Space.s }
+        if showDownloadActions, let first = actionButtons.first { right = first.frame.minX - Design.Space.s }
         // HStack(spacing: 10) ends in a Spacer, so the text stops 10 + 8 pt short of the edge.
         let tx = x + t + 10, tw = max(0, right - tx)
         // VStack(spacing: 1) of 17 + 15, centred; a running download's bar sits under them.

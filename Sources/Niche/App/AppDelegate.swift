@@ -113,22 +113,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         observeFlippingRows()
         // First launch: the default browser step and the import are the onboarding and
         // the browser window appears once they are done (Dia does the same).
+        let activateOnLaunch = WindowActivationPolicy.shouldActivateOnLaunch(
+            backgroundTest: HitchMonitor.background, launchedByAutoUpdate: SoftwareUpdater.shared.launchedByAutoUpdate)
         if needsOnboarding {
             main.showImport(firstRun: true)
-        } else {
+        } else if activateOnLaunch {
             // The window in use last comes up in front.
             for w in mainWindows.reversed() { w.showWindow(nil) }
+        } else {
+            // Background test or silent auto-update relaunch: bring windows on screen behind the front app.
+            for w in mainWindows.reversed() { w.window?.orderBack(nil) }
         }
         installKeyFallbackMonitor()
         installCommandFileWatcher()
         composition.startPeriodicWork { [weak self] in self?.sleepIdleTabs() }
         logSidebarProblems()
         LiveFolderManager.shared.start(store: store)
-        // A restart into an update while the user was away leaves the front app alone.
-        if HitchMonitor.background {
-            // Measured behind whatever is in front; still on screen, so pages keep drawing.
-            for w in mainWindows { w.window?.orderBack(nil) }
-        } else if !SoftwareUpdater.shared.launchedByAutoUpdate {
+        if activateOnLaunch {
             NSApp.activate(ignoringOtherApps: true)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.installURLEventHandler() }
@@ -158,7 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 // The window in use, and a space on the profile whose extension asked (#107).
                 let window = self.useNormalWindow()
                 self.openExtensionPage(url, window: window.windowID, profile: profile)
-                window.showWindow(nil)
+                if WindowActivationPolicy.shouldRaiseWindow(appActive: NSApp.isActive, byPage: false, backgroundTest: HitchMonitor.background) {
+                    window.showWindow(nil)
+                }
             }
         }
         NicheCEFRuntime.setRelaunchHandler { [weak self] urls in
@@ -1496,34 +1499,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.mainMenu.map(walk)
     }
 
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(pasteAsPlainText(_:)) { return pageTakingPasteAndMatchStyle != nil }
-        if let id = item.representedObject as? String, let title = flippingTitle(id), item.title != title { item.title = title }
-        switch item.representedObject as? String {
+    private var activeBrowser: NicheBrowser? { keyLittleWindow?.browser ?? main.currentBrowser }
+
+    /// Single source of truth for menu-item validation and key fallback enablement.
+    private func isActionEnabled(_ id: String) -> Bool {
+        switch id {
+        case "goBack": return activeBrowser?.canGoBack ?? false
+        case "goForward": return activeBrowser?.canGoForward ?? false
+        case "reload", "hardReload": return activeBrowser != nil
+        case "stop": return activeBrowser?.isLoading ?? false
         case "collapsePinned": return !main.isStandalone
         // With the tabs across the top the toolbar is part of the strip; the bookmarks bar exists only there.
         case "toggleToolbar": return !store.settings.tabsOnTop
         case "toggleBookmarksBar": return store.settings.tabsOnTop
-        case "stayOnTop": item.state = main.staysOnTop ? .on : .off
-        case "allowAppleEventsJavaScript": item.state = store.settings.allowAppleEventsJavaScript ? .on : .off
-        case "appearanceAutomatic", "appearanceLight", "appearanceDark":
-            item.state = "appearance" + store.settings.websiteAppearance.title == item.representedObject as? String ? .on : .off
         case "copyURLQuote", "savePageAs", "captureFullPage", "capturePortrait", "revealTab": return store.selectedTabID != nil
         case "clearArchive": return !store.archive.isEmpty
         case "resetSpaceTabs": return !main.isStandalone
-        case "toggleDeveloperMode":
-            let on = store.selectedTab?.tab.map { store.settings.isDeveloperMode(url: $0.url) } ?? false
-            item.title = on ? "Turn off Developer Mode for this Site" : "Turn on Developer Mode for this Site"
-        case "pinTab":
-            item.title = store.selectedTabID.map { store.isPinned($0) ? "Unpin Tab" : "Pin Tab" } ?? "Pin/Unpin Tab"
-            return !main.isBlank  // a Blank Window has no pinned section (Arc)
-        case "setDefaultBrowser":
-            SystemIntegration.shared.refresh()
-            return !SystemIntegration.shared.isDefaultBrowser
-        case "pictureInPicture":
-            item.title = main.currentBrowser?.isInPictureInPicture == true ? "Exit Picture in Picture" : "Picture in Picture"
+        case "pinTab": return !main.isBlank  // a Blank Window has no pinned section (Arc)
+        case "setDefaultBrowser": return !SystemIntegration.shared.isDefaultBrowser
         case "promoteLittleWindow", "littleWindowOpenInMenu": return keyLittleWindow?.hasPage ?? false
-        case "checkForUpdates": return SoftwareUpdater.shared.validateMenuItem(item)
         case "closeSplitPane", "separateFromSplit", "flipSplitOrientation":
             return store.selectedTabID.flatMap { store.splitContaining($0) } != nil
         case "addSplitView": return store.selectedTabID != nil
@@ -1532,13 +1526,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case "favoriteTab", "newFolder", "newGitHubLiveFolder", "resetTab": return !main.isBlank
         case "joinNextMeeting": return LiveCalendarClient.shared.nextCall()?.meetingURL != nil
         case "closeLittleWindows": return !littleWindows.isEmpty
-        case let id? where id.hasPrefix("moveTabToSpace"):
-            guard let n = Int(id.dropFirst(14)), n >= 1, n <= store.spaceOrder.count else { return false }
+        case let s where s.hasPrefix("moveTabToSpace"):
+            guard let n = Int(s.dropFirst(14)), n >= 1, n <= store.spaceOrder.count else { return false }
             if let little = keyLittleWindow { return little.hasPage }
             return store.selectedTabID != nil && !main.isIncognito
+        default: return true
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(pasteAsPlainText(_:)) { return pageTakingPasteAndMatchStyle != nil }
+        guard let id = item.representedObject as? String else { return true }
+        if let title = flippingTitle(id), item.title != title { item.title = title }
+        switch id {
+        case "stayOnTop": item.state = main.staysOnTop ? .on : .off
+        case "allowAppleEventsJavaScript": item.state = store.settings.allowAppleEventsJavaScript ? .on : .off
+        case "appearanceAutomatic", "appearanceLight", "appearanceDark":
+            item.state = "appearance" + store.settings.websiteAppearance.title == id ? .on : .off
+        case "toggleDeveloperMode":
+            let on = store.selectedTab?.tab.map { store.settings.isDeveloperMode(url: $0.url) } ?? false
+            item.title = on ? "Turn off Developer Mode for this Site" : "Turn on Developer Mode for this Site"
+        case "pinTab":
+            item.title = store.selectedTabID.map { store.isPinned($0) ? "Unpin Tab" : "Pin Tab" } ?? "Pin/Unpin Tab"
+        case "setDefaultBrowser":
+            SystemIntegration.shared.refresh()
+        case "pictureInPicture":
+            item.title = main.currentBrowser?.isInPictureInPicture == true ? "Exit Picture in Picture" : "Picture in Picture"
+        case "checkForUpdates":
+            return SoftwareUpdater.shared.validateMenuItem(item)
         default: break
         }
-        return true
+        return isActionEnabled(id)
     }
 
     /// Testing aid: with NICHE_COMMAND_FILE set, every line appended to that file
@@ -1567,6 +1585,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    /// Classifies the first responder of `window` so key routing never steals shortcuts from
+    /// embedded Chromium/WebKit pages or native text fields.
+    private func responderFlags(for window: NSWindow?) -> (isText: Bool, isChromium: Bool, isWebKit: Bool, isEditableInPage: Bool) {
+        let responder = (window ?? NSApp.keyWindow)?.firstResponder
+        let isText = responder is NSText
+        var isChromium = false
+        var isWebKit = false
+        var isEditableInPage = false
+        var cursor = responder as? NSView
+        while let view = cursor {
+            let name = NSStringFromClass(type(of: view))
+            if name == "RenderWidgetHostViewCocoa" || name == "WebContentsViewCocoa" {
+                isChromium = true
+                if name == "RenderWidgetHostViewCocoa",
+                   view.responds(to: NSSelectorFromString("textInputType")),
+                   (view.value(forKey: "textInputType") as? Int ?? 0) != 0 {
+                    isEditableInPage = true
+                }
+                break
+            }
+            if name == "WKWebView" || (name.hasPrefix("WK") && view.superview.map({ NSStringFromClass(type(of: $0)) == "WKWebView" }) == true) {
+                isWebKit = true
+                break
+            }
+            cursor = view.superview
+        }
+        return (isText, isChromium, isWebKit, isEditableInPage)
+    }
+
     /// Menu key equivalents match characters, so ⌃⇧= and friends fail on
     /// layouts where "=" lives on another key (Danish: ⇧0). When the key
     /// window is one of ours (sidebar focused, no page), fall back to the
@@ -1575,15 +1622,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func installKeyFallbackMonitor() {
         guard keyFallbackMonitor == nil else { return }
         keyFallbackMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            // Esc drops a ⌘/⇧-click tab selection before anything else sees it.
-            if event.keyCode == 53, !(event.window is DialogPanel), let ui = self?.main.sidebarUI, !ui.multiSelection.isEmpty {
-                ui.clearPicks()
-                return nil
+            // Esc drops a ⌘/⇧-click tab selection only in the main browser window, not in dialogs/panels/pages.
+            if event.keyCode == 53, let self, event.window === self.main.window, !(event.window is DialogPanel),
+               !self.main.sidebarUI.multiSelection.isEmpty {
+                let flags = self.responderFlags(for: event.window)
+                if !flags.isText && !flags.isChromium && !flags.isWebKit {
+                    self.main.sidebarUI.clearPicks()
+                    return nil
+                }
             }
             guard let self, event.modifierFlags.intersection([.command, .control]).isEmpty == false,
                   let window = event.window, window.windowController is MainWindowController || window === self.main.window else { return event }
-            if self.undoClosedTab(event) { return nil }
+            if self.undoClosedTab(event, fromFallbackMonitor: true) { return nil }
             guard let action = self.bindings.action(for: event) else { return event }
+            let flags = self.responderFlags(for: window)
+            guard KeyFallbackPolicy.shouldIntercept(isPageFirstResponder: flags.isChromium || flags.isWebKit,
+                                                    isTextResponder: flags.isText,
+                                                    menuItemEnabled: self.isActionEnabled(action.id)) else { return event }
             // Let the menu bar take it first (normal path); only act when it cannot.
             if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return nil }
             self.perform(action.id)
@@ -1601,7 +1656,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Keys the page let through (CEF OnKeyEvent). Anything we know runs here;
     /// returning false lets CEF pass the key on to the menu bar (⌘Q, ⌘H…).
     func handleUnhandledKey(_ event: NSEvent) -> Bool {
-        if undoClosedTab(event) { return true }
+        if undoClosedTab(event, fromFallbackMonitor: false) { return true }
+        let flags = responderFlags(for: event.window ?? NSApp.keyWindow)
+        if let action = bindings.action(for: event),
+           !KeyFallbackPolicy.shouldRunUnhandled(actionID: action.id, isEditableInPage: flags.isEditableInPage) {
+            return false
+        }
         // Chromium hands a ⌘-key the page left alone back to the menu bar through its own
         // window's command dispatcher (⌘C, ⌘V, ⌘A, ⌘Z exist only as Edit menu items). An
         // embedded page sits in Niche's window, which has none, so it goes to the menu bar here,
@@ -1612,7 +1672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
            NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
             return true
         }
-        if let action = bindings.action(for: event) {
+        if let action = bindings.action(for: event), isActionEnabled(action.id) {
             perform(action.id)
             return true
         }
@@ -1622,13 +1682,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Arc: ⌘Z brings back the tab you closed last (closing registers an undo, GitHub #21), or undoes
     /// the last Tidy, unless the keyboard is in something with text to undo: a text field, or an editable
     /// element in a page (Chromium's page view reports its ui::TextInputType, 0 = none).
-    private func undoClosedTab(_ event: NSEvent) -> Bool {
+    private func undoClosedTab(_ event: NSEvent, fromFallbackMonitor: Bool) -> Bool {
         guard Shortcut("z", .command).matches(event) else { return false }
-        let responder = (event.window ?? NSApp.keyWindow)?.firstResponder
-        if responder is NSText { return false }
-        if let view = responder as? NSView, NSStringFromClass(type(of: view)) == "RenderWidgetHostViewCocoa",
-           view.responds(to: NSSelectorFromString("textInputType")),
-           (view.value(forKey: "textInputType") as? Int ?? 0) != 0 { return false }
+        let flags = responderFlags(for: event.window ?? NSApp.keyWindow)
+        guard KeyFallbackPolicy.shouldUndoClosedTab(isTextResponder: flags.isText,
+                                                    isEditableInPage: flags.isEditableInPage,
+                                                    isWebKitPage: flags.isWebKit,
+                                                    isChromiumPage: flags.isChromium,
+                                                    fromFallbackMonitor: fromFallbackMonitor) else { return false }
         // The last thing to undo may be a tidy (Arc's "Undo Tidy Tabs"); a tab closed since comes first.
         if !store.undoTidy() { perform("reopenClosedTab") }
         return true

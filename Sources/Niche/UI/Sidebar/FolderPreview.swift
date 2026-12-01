@@ -77,8 +77,10 @@ final class FolderPreviewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + FolderPreviewMetrics.closeGrace, execute: work)
     }
 
-    private func open(_ id: UUID, row: FolderRowView, list: SpaceListView) {
-        guard let host = row.window, let folder = list.store.item(id) else { return }
+    private func open(_ id: UUID, row: FolderRowView, list: SpaceListView, ignoreInactive: Bool = false) {
+        guard let host = row.window,
+              ignoreInactive || WindowActivationPolicy.shouldPresentHoverOverlay(appActive: NSApp.isActive, hostWindowVisible: host.isVisible),
+              let folder = list.store.item(id) else { return }
         let items = Self.items(in: id, store: list.store, favicons: list.favicons)
         guard !items.isEmpty else { return }
         let wasOpen = isOpen
@@ -112,7 +114,7 @@ final class FolderPreviewController {
     }
 
     func debugOpen(_ id: UUID, row: FolderRowView, list: SpaceListView) {
-        open(id, row: row, list: list)
+        open(id, row: row, list: list, ignoreInactive: true)
         extended = true
     }
 

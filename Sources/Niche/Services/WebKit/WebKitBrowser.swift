@@ -353,8 +353,10 @@ final class WebKitBrowser: NicheBrowser, WKNavigationDelegate, WKUIDelegate, WKD
         decisionHandler(attachment || !response.canShowMIMEType ? .download : .allow)
     }
 
+    private var loadingErrorPage = false
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        failedURL = nil
+        if !loadingErrorPage { failedURL = nil }
         setCommitted(false)
     }
 
@@ -364,6 +366,7 @@ final class WebKitBrowser: NicheBrowser, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loadingErrorPage = false
         guard !closed else { return }
         let url = webView.url?.absoluteString ?? pendingURL
         delegate?.browser(self, didFinishLoadingURL: url, title: webView.title ?? "", statusCode: lastStatus)
@@ -373,10 +376,12 @@ final class WebKitBrowser: NicheBrowser, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadingErrorPage = false
         failed(webView, error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        loadingErrorPage = false
         failed(webView, error)
     }
 
@@ -391,6 +396,7 @@ final class WebKitBrowser: NicheBrowser, WKNavigationDelegate, WKUIDelegate, WKD
         guard !closed, e.domain == NSURLErrorDomain, let failing = URL(string: url) else { return }
         // Chrome's error page shows the address that failed; Reload tries it again (reload()).
         failedURL = url
+        loadingErrorPage = true
         webView.loadSimulatedRequest(URLRequest(url: failing), responseHTML: Self.errorPage(host: failing.host ?? url, message: e.localizedDescription))
     }
 
@@ -586,7 +592,13 @@ final class WebKitBrowser: NicheBrowser, WKNavigationDelegate, WKUIDelegate, WKD
     // MARK: Picture in Picture (WebKit's own, the system's floating window)
 
     override func requestPictureInPicture(automatic: Bool) {
-        // BrowserManager asked the page first; WebKit has no other way in.
+        if !automatic, isInPictureInPicture {
+            exitPictureInPicture()
+            return
+        }
+        guard !isInPictureInPicture else { return }
+        let js = "((auto)=>{if(document.pictureInPictureElement)return;const area=v=>{const r=v.getBoundingClientRect();return r.width*r.height;};const v=[...document.querySelectorAll('video')].filter(v=>!v.disablePictureInPicture&&v.readyState>=1).filter(v=>!auto||(!v.paused&&!v.ended&&!v.muted&&v.volume>0&&v.videoWidth>0&&area(v)>=20000)).sort((a,b)=>((b.paused?0:1)-(a.paused?0:1))||(area(b)-area(a)))[0];if(v&&v.requestPictureInPicture)v.requestPictureInPicture().catch(()=>{});})(\(automatic));"
+        runPictureInPicture(js)
     }
 
     override func exitPictureInPicture() {

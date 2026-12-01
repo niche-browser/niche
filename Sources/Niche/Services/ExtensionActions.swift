@@ -28,8 +28,11 @@ final class ExtensionActions {
     /// Where a popup Niche did not ask for hangs (screen top-right point) for an extension ID, nil
     /// to leave it where Chrome put it.
     private var defaultAnchor: (String) -> NSPoint? = { _ in nil }
-    /// True while `run` waits for its own popup.
-    private var placingOwnPopup = false
+    /// Monotonic generation token for popup placement; supersedes stale placements cleanly.
+    private var placementGeneration = 0
+    /// Generation of an active `run(...)`-triggered popup wait, if any.
+    private var ownPlacementGeneration: Int?
+    private var placingOwnPopup: Bool { ownPlacementGeneration != nil }
 
     /// Popups can open without Niche's buttons: the extension's keyboard shortcut (1Password's
     /// ⌘⇧X) or chrome.action.openPopup() (1Password's inline menu). Arc hosts every popup
@@ -46,9 +49,11 @@ final class ExtensionActions {
     /// `inDefaultProfile`: the page is in the "Default" profile folder, whose extensions the
     /// pipe can list.
     @discardableResult
-    func run(_ extensionID: String, on browser: NicheBrowser, anchor: NSPoint, inDefaultProfile: Bool) async -> Bool {
+    func run(_ extensionID: String, on browser: NicheBrowser, anchor: NSPoint, inDefaultProfile: Bool,
+             expectsPopup: Bool = true) async -> Bool {
         guard isAvailable else { return false }
         var triggered = false
+        var myGen: Int?
         HitchMonitor.mark("extension request \(extensionID)")
         do {
             // Turned off in chrome://extensions moments ago: Chromium writes that to the
@@ -56,15 +61,21 @@ final class ExtensionActions {
             if inDefaultProfile, await isTurnedOff(extensionID) { throw Failure.turnedOff }
             let tab = try await tabTarget(for: browser)
             let before = WindowSnapshot()
-            placingOwnPopup = true
+            placementGeneration &+= 1
+            let gen = placementGeneration
+            myGen = gen
+            ownPlacementGeneration = gen
+            revealHiddenBubbles()
             triggered = true
             HitchMonitor.mark("extension trigger \(extensionID)")
             _ = try await call("Extensions.triggerAction", ["id": extensionID, "targetId": tab])
             HitchMonitor.mark("extension trigger-replied \(extensionID)")
-            placePopup(appearingAfter: before, anchor: anchor, sourceHost: browser.hostWindow)
+            let waitDuration: TimeInterval = expectsPopup ? 5.0 : 1.0
+            placePopup(appearingAfter: before, anchor: anchor, sourceHost: browser.hostWindow,
+                       generation: gen, deadline: Date().addingTimeInterval(waitDuration))
             return true
         } catch {
-            placingOwnPopup = false
+            if let myGen, ownPlacementGeneration == myGen { ownPlacementGeneration = nil }
             NSLog("Niche: extension action %@ failed: %@", extensionID, String(describing: error))
             // Off (CEF's TriggerAction patch says so too): nothing to fall back to.
             if case Failure.turnedOff = error { ExtensionStore.shared.reload(); return true }
@@ -98,7 +109,8 @@ final class ExtensionActions {
     /// frame: Chrome first shows it under its hidden toolbar, so a bubble created after
     /// `before` stays transparent until it is in the frame.
     private func placePopup(appearingAfter before: WindowSnapshot, anchor: NSPoint, sourceHost: NSWindow? = nil,
-                            deadline: Date = Date().addingTimeInterval(3), shownAt: Date? = nil) {
+                            generation: Int, deadline: Date = Date().addingTimeInterval(5), shownAt: Date? = nil) {
+        guard generation == placementGeneration else { return }
         for w in NSApp.windows where !before.all.contains(ObjectIdentifier(w)) && w.alphaValue == 1
                                      && ExtensionPopupCandidate.mayBecomePopup(w) {
             w.alphaValue = 0
@@ -127,22 +139,23 @@ final class ExtensionActions {
             let unsized = popup.frame.width <= 25 + 2 * ExtensionPopupWindow.bubbleInset
             if !unsized || popup.alphaValue > 0 || Date().timeIntervalSince(since) > 0.25 {
                 HitchMonitor.mark("extension present window=\(popup.windowNumber) frame=\(NSStringFromRect(popup.frame)) parent=\(popup.parent?.windowNumber ?? -1)")
-                placingOwnPopup = false
+                if ownPlacementGeneration == generation { ownPlacementGeneration = nil }
                 Perf.time(.extensionPopup) { ExtensionPopupWindow.present(popup, anchor: anchor) }
                 revealHiddenBubbles()
                 return
             }
         }
-        // No popup yet (still loading), or an action without one (onClicked): keep looking for 3 s.
+        // No popup yet (still loading), or an action without one (onClicked): keep looking until deadline.
         guard Date() < deadline else {
             HitchMonitor.mark("extension placement-expired source=\(sourceHost?.windowNumber ?? -1)")
-            placingOwnPopup = false
+            if ownPlacementGeneration == generation { ownPlacementGeneration = nil }
             revealHiddenBubbles()
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self] in
             MainActor.assumeIsolated {
-                self?.placePopup(appearingAfter: before, anchor: anchor, sourceHost: sourceHost, deadline: deadline, shownAt: shownAt)
+                self?.placePopup(appearingAfter: before, anchor: anchor, sourceHost: sourceHost,
+                                 generation: generation, deadline: deadline, shownAt: shownAt)
             }
         }
     }
@@ -202,6 +215,15 @@ final class ExtensionActions {
 
     private func handleEvent(_ method: String, params: String, sessionID: String?) {
         if method == "Target.targetCreated" || method == "Target.targetInfoChanged" { popupPageCreated(params); return }
+        if method == "Target.targetDestroyed" {
+            if let p = try? JSONSerialization.jsonObject(with: Data(params.utf8)) as? [String: Any],
+               let target = p["targetId"] as? String {
+                seenPopupTargets.remove(target)
+                tabsByPageTarget.removeValue(forKey: target)
+                foreignPageTargets.remove(target)
+            }
+            return
+        }
         if method == "Extensions.actionUpdated" { actionUpdated(params); return }
         if method == "Extensions.sidePanelRequested" { sidePanelRequested(params); return }
         guard method == "Target.attachedToTarget", let sessionID, childWaiters[sessionID] != nil,
@@ -218,13 +240,14 @@ final class ExtensionActions {
     private func popupPageCreated(_ params: String) {
         guard let p = try? JSONSerialization.jsonObject(with: Data(params.utf8)) as? [String: Any],
               let info = p["targetInfo"] as? [String: Any], let target = info["targetId"] as? String,
-              let url = (info["url"] as? String).flatMap(URL.init(string:)), url.scheme == "chrome-extension",
-              let id = url.host, url.fragment == nil,
+              let urlString = info["url"] as? String, let url = URL(string: urlString),
+              url.scheme == "chrome-extension", let id = url.host,
               let popup = ExtensionStore.shared.entries.first(where: { $0.extensionID == id })?.popupPath,
-              url.path == "/" + popup.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+              ExtensionPopupURLMatcher.matches(urlString: urlString, popupPath: popup),
               seenPopupTargets.insert(target).inserted, !placingOwnPopup,
               let anchor = defaultAnchor(id) else { return }
-        placePopup(appearingAfter: WindowSnapshot(), anchor: anchor)
+        placementGeneration &+= 1
+        placePopup(appearingAfter: WindowSnapshot(), anchor: anchor, generation: placementGeneration)
     }
 
     // MARK: Live actions (GitHub #106)
@@ -248,6 +271,20 @@ final class ExtensionActions {
         guard isAvailable, !watchingActions else { return }
         watchingActions = true
         Task { _ = try? await call("Extensions.setActionUpdatesEnabled", ["enabled": true]) }
+    }
+
+    /// Proactively registers a newly created browser's page target so Chromium creates its
+    /// DevToolsAgentHost immediately and per-tab chrome.action badge/icon updates are never dropped.
+    func noteBrowserCreated(_ browser: NicheBrowser, tab: UUID) {
+        guard isAvailable, !(browser is WebKitBrowser) else { return }
+        foreignPageTargets.removeAll()
+        Task { [weak self, weak browser] in
+            guard let self, let browser else { return }
+            guard let info = try? await self.pageCall(browser, "Target.getTargetInfo"),
+                  let target = (info["targetInfo"] as? [String: Any])?["targetId"] as? String else { return }
+            self.tabsByPageTarget[target] = tab
+            self.foreignPageTargets.remove(target)
+        }
     }
 
     private func actionUpdated(_ params: String) {
@@ -279,8 +316,10 @@ final class ExtensionActions {
         guard !resolvingPageTargets else { return }
         resolvingPageTargets = true
         Task {
+            let tabs = liveTabs()
+            let anyPendingCreation = tabs.contains { !$0.browser.isCreated && !($0.browser is WebKitBrowser) }
             var map: [String: UUID] = [:]
-            for (tab, browser) in liveTabs() {
+            for (tab, browser) in tabs {
                 guard let info = try? await pageCall(browser, "Target.getTargetInfo"),
                       let target = (info["targetInfo"] as? [String: Any])?["targetId"] as? String else { continue }
                 map[target] = tab
@@ -297,7 +336,7 @@ final class ExtensionActions {
                 guard let target = update.targetID else { continue }
                 if let tab = map[target] {
                     ExtensionStore.shared.applyActionUpdate(update, tab: tab)
-                } else {
+                } else if !anyPendingCreation {
                     foreignPageTargets.insert(target)
                 }
             }

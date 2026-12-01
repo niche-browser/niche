@@ -13,7 +13,7 @@ private enum Metrics {
 struct ExtensionsPane: View {
     let actions: SettingsActions
     @Environment(SidebarStore.self) private var store
-    @State private var extensions = ExtensionStore()
+    @State private var extensions = ExtensionStore.shared
     @State private var error: String?
 
     var body: some View {

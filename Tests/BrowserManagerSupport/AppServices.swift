@@ -6,6 +6,17 @@ import NicheCEF
     func present(over window: NSWindow, completion: @escaping (NSApplication.ModalResponse) -> Void) { completion(.abort) }
 }
 
+@MainActor enum PermissionPromptCoordinator {
+    static func present(origin: String, kinds: UInt, over window: NSWindow?, completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+}
+
+@MainActor final class ExtensionActions {
+    static let shared = ExtensionActions()
+    func noteBrowserCreated(_ browser: NicheBrowser, tab: UUID) {}
+}
+
 // Unrelated shell services required to typecheck the complete production manager.
 // The tab store deliberately remains observable so stale callbacks can be asserted.
 struct TestTab { var url: String; var savedTitle = ""; var muted = false; var faviconKey: String?; var themeColor: String?; var activeTabBeforeCreationID: UUID? }

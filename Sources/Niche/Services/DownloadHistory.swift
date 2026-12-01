@@ -184,13 +184,12 @@ final class DownloadHistory {
     /// Asks whether to keep a file Safe Browsing knows to be dangerous (true to keep). Set by the app;
     /// a scenario can answer without a panel (`niche://debug?downloadKeepAnswer=`).
     @ObservationIgnored var confirmKeep: ((String) -> Bool)? = { name in
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = "Keep “\(name)”?"
-        alert.informativeText = "Safe Browsing knows this file to be dangerous. It can harm your Mac or steal your information."
-        alert.addButton(withTitle: "Delete")
-        alert.addButton(withTitle: "Keep Anyway")
-        return alert.runModal() == .alertSecondButtonReturn
+        let dialog = AppDialog(
+            title: "Keep “\(name)”?",
+            message: DownloadSafetyPolicy.confirmKeepMessage(safeBrowsingEnabled: false),
+            actions: [DialogAction("Delete", role: .cancel), DialogAction("Keep Anyway", role: .destructive)]
+        )
+        return dialog.runModal() == .alertSecondButtonReturn
     }
 
     private func update(_ id: UInt32, _ change: (inout Live) -> Void) {

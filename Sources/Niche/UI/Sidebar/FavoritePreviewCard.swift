@@ -251,8 +251,9 @@ final class MeetingReminder {
     func update(tile: NSView, favorite: String?, events: [CalendarPreview.Event], timing: CalendarPreview.LinkTiming, join: @escaping (String) -> Void) {
         let meeting = favorite == nil ? nil : CalendarPreview.meetingToJoin(in: events, now: Date(), timing: timing,
                                                                             dismissed: LiveCalendarClient.shared.dismissed)
-        guard let meeting, let url = meeting.meetingURL, let window = tile.window, window.isVisible else {
-            if meeting == nil { close() }
+        guard let meeting, let url = meeting.meetingURL, let window = tile.window,
+              WindowActivationPolicy.shouldPresentHoverOverlay(appActive: NSApp.isActive, hostWindowVisible: window.isVisible) else {
+            if meeting == nil || !NSApp.isActive { close() }
             return
         }
         let key = CalendarPreview.key(meeting)

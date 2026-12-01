@@ -239,11 +239,22 @@ class NicheClient;
 
 // Live NicheClient instances. The bridge is built without RTTI, so a popup's client
 // (which can also be a DevToolsClient) is checked against this set before casting.
+// Guarded by a mutex: construction and lookups run on the UI thread while destruction
+// can finish on the CEF IO thread once resource-handler references drop.
+#include <mutex>
 #include <set>
+static std::mutex& NicheClientRegistryMutex() { static std::mutex m; return m; }
 static std::set<const void*>& NicheClientRegistry() { static std::set<const void*> s; return s; }
 static NicheClient* AsNicheClient(CefClient* c) {
-    return c && NicheClientRegistry().count(static_cast<const void*>(c)) ? reinterpret_cast<NicheClient*>(c) : nullptr;
+    if (!c) return nullptr;
+    std::lock_guard<std::mutex> lock(NicheClientRegistryMutex());
+    return NicheClientRegistry().count(static_cast<const void*>(c)) ? reinterpret_cast<NicheClient*>(c) : nullptr;
 }
+
+// Nested counter suppressing Chromium's implicit app activation while creating hidden or
+// background CEF Views windows (window->Show() calls [NSApp activateIgnoringOtherApps:YES]).
+static int g_suppressAppActivation = 0;
+static BOOL NicheTestBackground(void);
 
 @interface NicheBrowser ()
 @property (nonatomic, strong) NSView* containerView;
@@ -1177,7 +1188,7 @@ public:
         NSWindow* w = view.window;
         if (w && frame_.size.width > 0) {
             [w setFrame:frame_ display:YES];
-            [w makeKeyAndOrderFront:nil];
+            if (NSApp.isActive && !NicheTestBackground()) [w makeKeyAndOrderFront:nil];
         }
     }
     bool DoClose(CefRefPtr<CefBrowser> browser) override { return false; }
@@ -1754,9 +1765,13 @@ public:
     /// `profile`: its pages' NicheProfileKey, whose Shields they get.
     NicheClient(NicheBrowser* owner, const std::string& profile)
         : owner_(owner), ownerless_(owner == nil), profile_(profile), blocker_(new NicheContentBlockingHandler(profile)) {
+        std::lock_guard<std::mutex> lock(NicheClientRegistryMutex());
         NicheClientRegistry().insert(static_cast<const void*>(static_cast<CefClient*>(this)));
     }
-    ~NicheClient() override { NicheClientRegistry().erase(static_cast<const void*>(static_cast<CefClient*>(this))); }
+    ~NicheClient() override {
+        std::lock_guard<std::mutex> lock(NicheClientRegistryMutex());
+        NicheClientRegistry().erase(static_cast<const void*>(static_cast<CefClient*>(this)));
+    }
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
@@ -1789,7 +1804,14 @@ public:
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
         CEF_REQUIRE_UI_THREAD();
         g_liveBrowsers++;
-        if (NicheBrowser* o = owner_) [o adoptBrowser:browser];
+        NicheBrowser* o = owner_;
+        if (close_requested_ || (!ownerless_ && (!o || o.isClosed))) {
+            // Closed while Chromium was still creating the browser: tear it down immediately
+            // so g_liveBrowsers returns to 0 and Cmd+Q does not hang.
+            browser->GetHost()->CloseBrowser(true);
+            return;
+        }
+        if (o) [o adoptBrowser:browser];
         if (ownerless_) FloatDocumentPictureInPicture(browser, 0);
     }
 
@@ -2211,6 +2233,7 @@ public:
                           WindowOpenDisposition target_disposition, bool user_gesture) override {
         NicheBrowser* o = owner_;
         if (!o) return false;
+        if (target_disposition == CEF_WOD_CURRENT_TAB) return false;
         // Shift-click (Chrome: a new window).
         if (user_gesture && target_disposition == CEF_WOD_NEW_WINDOW
             && [o.delegate respondsToSelector:@selector(browser:opensPeekForURL:shiftClick:newTab:)]
@@ -2520,6 +2543,9 @@ public:
         bool ended = info.state == NicheDownloadStateComplete || info.state == NicheDownloadStateCancelled;
         record.callback = ended ? nullptr : callback;
         [o downloadUpdated:info];
+        if (info.state == NicheDownloadStateComplete) {
+            g_downloads.erase(number);
+        }
     }
 
     // Focus ---------------------------------------------------------------
@@ -2601,9 +2627,14 @@ public:
     NicheDevToolsWindowDelegate(NicheBrowser* owner, CefRefPtr<CefBrowserView> view) : owner_(owner), view_(view) {}
     void OnWindowCreated(CefRefPtr<CefWindow> window) override {
         window->AddChildView(view_);
+        const BOOL wasActive = NSApp.isActive;
+        g_suppressAppActivation++;
         window->Show();
         NSView* v = (__bridge NSView*)window->GetWindowHandle();
-        if (NicheBrowser* o = owner_) [o.delegate browser:o didCreateDevToolsView:v];
+        NicheBrowser* o = owner_;
+        if ((!wasActive || NicheTestBackground() || !o || o.isClosed) && v.window) [v.window orderOut:nil];
+        g_suppressAppActivation--;
+        if (o && !o.isClosed) [o.delegate browser:o didCreateDevToolsView:v];
     }
     bool IsFrameless(CefRefPtr<CefWindow> window) override { return true; }
     bool WithStandardWindowButtons(CefRefPtr<CefWindow> window) override { return false; }
@@ -2674,9 +2705,14 @@ public:
     void OnWindowCreated(CefRefPtr<CefWindow> window) override {
         window->AddChildView(view_);
         if (CefRefPtr<CefView> toolbar = view_->GetChromeToolbar()) toolbar->SetVisible(false);
+        const BOOL wasActive = NSApp.isActive;
+        g_suppressAppActivation++;
         window->Show();
         NSView* v = (__bridge NSView*)window->GetWindowHandle();
-        if (NicheBrowser* o = owner_) [o hostWindowCreated:v.window];
+        NicheBrowser* o = owner_;
+        if ((!wasActive || NicheTestBackground() || !o || o.isClosed) && v.window) [v.window orderOut:nil];
+        g_suppressAppActivation--;
+        if (o && !o.isClosed) [o hostWindowCreated:v.window];
     }
     bool IsFrameless(CefRefPtr<CefWindow> window) override { return true; }
     bool WithStandardWindowButtons(CefRefPtr<CefWindow> window) override { return false; }
@@ -2709,6 +2745,14 @@ class NicheDevToolsObserver : public CefDevToolsMessageObserver {
             if (done) success ? done(json, nil) : done(nil, json);
         });
     }
+    void OnDevToolsAgentDetached(CefRefPtr<CefBrowser>) override {
+        NSMutableDictionary<NSNumber*, void (^)(NSString*, NSString*)>* table = pending;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSArray<void (^)(NSString*, NSString*)>* callbacks = [table allValues];
+            [table removeAllObjects];
+            for (void (^done)(NSString*, NSString*) in callbacks) done(nil, @"detached");
+        });
+    }
     IMPLEMENT_REFCOUNTING(NicheDevToolsObserver);
 };
 
@@ -2720,6 +2764,7 @@ class NicheDevToolsObserver : public CefDevToolsMessageObserver {
     CefRefPtr<CefBrowser> _browser;
     CefRefPtr<NicheClient> _client;
     NSString* _pendingURL;
+    NSString* _initialURL;
     BOOL _pendingFocus;
     BOOL _isPopupHost;
     NSMutableSet<NSNumber*>* _activeDownloads;
@@ -2769,11 +2814,12 @@ class NicheDevToolsObserver : public CefDevToolsMessageObserver {
     // CreateTopLevelWindow.
     if (_isClosed || _browser || g_quitting) return;
     if (!_isIncognito && !ProfileReady(_profilePath, self)) return;
+    _initialURL = [_pendingURL ?: @"about:blank" copy];
     if (g_chromeHosting) {
         CefBrowserSettings settings;
         NichePageSettings(settings);
         CefRefPtr<CefBrowserView> view = CefBrowserView::CreateBrowserView(
-            _client, CefStringFromNS(_pendingURL ?: @"about:blank"), settings, NichePageStartInfo(NicheProfileKey(_profilePath, _isIncognito)),
+            _client, CefStringFromNS(_initialURL), settings, NichePageStartInfo(NicheProfileKey(_profilePath, _isIncognito)),
             [self requestContext], new NicheChromeViewDelegate(self));
         CefWindow::CreateTopLevelWindow(new NicheChromeWindowDelegate(self, view));
         return;
@@ -2785,7 +2831,7 @@ class NicheDevToolsObserver : public CefDevToolsMessageObserver {
     if (g_useChromeStyle) windowInfo.runtime_style = CEF_RUNTIME_STYLE_CHROME;
     CefBrowserSettings settings;
     NichePageSettings(settings);
-    CefBrowserHost::CreateBrowser(windowInfo, _client, CefStringFromNS(_pendingURL ?: @"about:blank"), settings,
+    CefBrowserHost::CreateBrowser(windowInfo, _client, CefStringFromNS(_initialURL), settings,
                                   NichePageStartInfo(NicheProfileKey(_profilePath, _isIncognito)), [self requestContext]);
 }
 
@@ -2815,6 +2861,10 @@ class NicheDevToolsObserver : public CefDevToolsMessageObserver {
 }
 
 - (void)adoptBrowser:(CefRefPtr<CefBrowser>)browser {
+    if (_isClosed) {
+        browser->GetHost()->CloseBrowser(true);
+        return;
+    }
     _browser = browser;
     self.isCreated = YES;
     // The page agent runs new-document scripts only while its domain is enabled.
@@ -2824,6 +2874,9 @@ class NicheDevToolsObserver : public CefDevToolsMessageObserver {
                       completion:^(NSString*, NSString* error) {
                           if (error) NSLog(@"Niche: document start script not installed: %@", error);
                       }];
+    if (_pendingURL.length && _initialURL && ![_pendingURL isEqualToString:_initialURL]) {
+        browser->GetMainFrame()->LoadURL(CefStringFromNS(_pendingURL));
+    }
     if (_pendingFocus) {
         _pendingFocus = NO;
         browser->GetHost()->SetFocus(true);
@@ -2832,6 +2885,7 @@ class NicheDevToolsObserver : public CefDevToolsMessageObserver {
 
 - (void)browserClosed {
     _browser = nullptr;
+    if (self.isClosed) return;
     self.isClosed = YES;
     self.closedByPage = !self.closeRequested && !g_quitting;
     [g_allBrowsers removeObject:self];
@@ -3226,14 +3280,17 @@ static NSView* FindRenderWidgetHostView(NSView* root) {
 - (void)close {
     if (_isClosed || _parked) return;
     self.closeRequested = YES;
+    if (_client) _client->SetCloseRequested();
     if (NicheClient* c = _browser ? AsNicheClient(_browser->GetHost()->GetClient().get()) : nullptr) c->SetCloseRequested();
     if (_browser && _activeDownloads.count && !g_quitting) {
         [self park];
     } else if (_browser) {
         _browser->GetHost()->CloseBrowser(true);
     } else {
-        // Never created; drop it from the pending list and report closed.
+        // Never created (or creation still in flight): drop from pending queues and report closed.
+        // If Chromium finishes creating it later, OnAfterCreated sees close_requested_ and closes it.
         [g_pendingCreation removeObject:self];
+        if (_profilePath.length) [g_waitingForProfile[_profilePath] removeObject:self];
         [self browserClosed];
     }
 }
@@ -3258,8 +3315,12 @@ public:
     explicit SpikeWindowDelegate(CefRefPtr<CefBrowserView> view) : view_(view) {}
     void OnWindowCreated(CefRefPtr<CefWindow> window) override {
         window->AddChildView(view_);
+        const BOOL wasActive = NSApp.isActive;
+        g_suppressAppActivation++;
         window->Show();
         NSView* v = (__bridge NSView*)window->GetWindowHandle();
+        if ((!wasActive || NicheTestBackground()) && v.window) [v.window orderOut:nil];
+        g_suppressAppActivation--;
         if (g_spikeWindowHandler && v.window) g_spikeWindowHandler(v.window);
     }
     bool IsFrameless(CefRefPtr<CefWindow> window) override { return true; }
@@ -3826,10 +3887,10 @@ static BOOL NicheTestBackground(void) {
     return background;
 }
 - (void)activateIgnoringOtherApps:(BOOL)flag {
-    if (!NicheTestBackground()) [super activateIgnoringOtherApps:flag];
+    if (!NicheTestBackground() && g_suppressAppActivation == 0) [super activateIgnoringOtherApps:flag];
 }
 - (void)activate {
-    if (!NicheTestBackground()) [super activate];
+    if (!NicheTestBackground() && g_suppressAppActivation == 0) [super activate];
 }
 
 // A Chromium page view, wherever it lives: in its own window, or embedded in a Niche

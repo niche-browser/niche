@@ -51,6 +51,7 @@ final class LittleWindowActions {
     var togglePopup: () -> Void = {}
     var closePopup: () -> Void = {}
     var showProfileMenu: (NSView) -> Void = { _ in }
+    var showExtensionsMenu: (NSView) -> Void = { _ in }
 }
 
 /// Arc's Little Arc chrome, measured at 2x (window 1688×1010, profile "default").
@@ -164,6 +165,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private var popup: LittlePopupPanel?
     private var tooltip: LittleTooltipPanel?
     private var tooltipTimer: Timer?
+    private var mouseNavMonitor: Any?
     private let toast = ShinyToast()
     /// The page's wait for its first response (GitHub #256), whether the toast shows it, and the
     /// check when it falls due.
@@ -262,6 +264,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         actions.togglePopup = { [weak self] in self?.togglePopup() }
         actions.closePopup = { [weak self] in self?.closePopup() }
         actions.showProfileMenu = { [weak self] v in self?.showProfileMenu(from: v) }
+        actions.showExtensionsMenu = { [weak self] v in self?.showExtensionsMenu(from: v) }
 
         commandPanel = CommandBarPanel()
         commandHost = CommandBarView(controller: commandBar, favicons: app.favicons)
@@ -288,6 +291,21 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
                                         incognito: false, profilePath: app.store.profilePath(profile: state.profileID), opener: opener)
         attach(b)
         state.url = (url == "about:blank" ? "" : url) ?? ""
+        installMouseNavMonitor()
+    }
+
+    private func installMouseNavMonitor() {
+        mouseNavMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseUp) { [weak self] event in
+            guard let self, let window = self.window, let target = event.window,
+                  target === window || target.parent === window,
+                  let nav = MouseNavigationButton.action(for: event.buttonNumber),
+                  let browser = self.browser else { return event }
+            switch nav {
+            case .goBack: if browser.canGoBack { browser.goBack() }
+            case .goForward: if browser.canGoForward { browser.goForward() }
+            }
+            return nil
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -818,9 +836,12 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     private func navigate(_ url: String) {
-        state.url = url
-        browser?.loadURL(url)
-        focusPage()
+        if !hasPage {
+            replacePage(at: url)
+        } else {
+            browser?.loadURL(url)
+            focusPage()
+        }
     }
 
     // MARK: Tooltips (Arc: navy pill under the control after a short hover, key caps for shortcuts)
@@ -841,7 +862,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     private func showTooltip(_ text: String, caps: [String], for h: LittleHover) {
-        guard let window, state.hover == h, popup == nil, !commandBar.isOpen else { return }
+        guard let window, WindowActivationPolicy.shouldPresentHoverOverlay(appActive: NSApp.isActive, hostWindowVisible: window.isVisible),
+              state.hover == h, popup == nil, !commandBar.isOpen else { return }
         let panel = LittleTooltipPanel()
         let tip = LittleTooltipView(text: text, caps: caps)
         let size = tip.frame.size
@@ -948,6 +970,58 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     /// The indicator's menu (LittleBrowserToolbarAction.showChangeProfileMenu): every profile,
     /// the page's ticked (ChangeProfileMenuOption.isCurrent).
+    func showExtensionsMenu(from view: NSView) {
+        let extStore = ExtensionStore.shared
+        extStore.reload()
+        let profileName = store.profile(state.profileID)?.directoryName ?? "Default"
+        let entries = extStore.entries(inProfile: profileName).sorted { $0.name < $1.name }
+        let menu = NSMenu(title: "Extensions")
+        let screenRect = view.window.map { $0.convertToScreen(view.convert(view.bounds, to: nil)) }
+        let anchor = screenRect.map { NSPoint(x: $0.maxX, y: $0.minY) }
+            ?? window.map { NSPoint(x: $0.frame.maxX - 16, y: $0.frame.maxY - LittleMetrics.barHeight) } ?? .zero
+        if entries.isEmpty {
+            let empty = NSMenuItem(title: "No Extensions Installed", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for entry in entries {
+                let item = BlockMenuItem(title: entry.name) { [weak self] in
+                    guard let self else { return }
+                    let id = entry.extensionID
+                    let profilePath = self.store.profilePath(profile: self.state.profileID)
+                    let clampedAnchor = self.window.map { ExtensionAnchorClamping.clamp(anchor, to: $0.frame) } ?? anchor
+                    if let browser = self.browser, !(browser is WebKitBrowser) {
+                        Task {
+                            let ran = await ExtensionActions.shared.run(id, on: browser, anchor: clampedAnchor,
+                                                                        inDefaultProfile: profileName == "Default",
+                                                                        expectsPopup: entry.popupPath != nil)
+                            if !ran, let popup = entry.popupPath {
+                                ExtensionPageWindow.open(url: "chrome-extension://\(id)/\(popup)", anchor: clampedAnchor,
+                                                         app: self.app, profilePath: profilePath)
+                            }
+                        }
+                    } else if let popup = entry.popupPath {
+                        ExtensionPageWindow.open(url: "chrome-extension://\(id)/\(popup)", anchor: clampedAnchor,
+                                                 app: self.app, profilePath: profilePath)
+                    }
+                }
+                if let icon = entry.icon?.copy() as? NSImage {
+                    icon.size = NSSize(width: 16, height: 16)
+                    item.image = icon
+                } else {
+                    item.image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil)
+                }
+                menu.addItem(item)
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(BlockMenuItem(title: "Manage Extensions…") { [weak self] in
+            self?.app.store.createTab(url: "chrome://extensions", select: true)
+            self?.app.main.showWindow(nil)
+        })
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+    }
+
     func showProfileMenu(from view: NSView) {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -986,7 +1060,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// change, or a navigation the other engine has to show).
     private func replacePage(at url: String) {
         guard let old = browser else { return }
-        old.delegate = nil
+        let retainer = ClosingBrowserRetainer(browser: old) { [weak self] id in
+            self?.closingRetainers[id] = nil
+        }
+        closingRetainers[ObjectIdentifier(old)] = retainer
+        old.delegate = retainer
         if let w = old.hostWindow, w.parent === window { window?.removeChildWindow(w); w.orderOut(nil) }
         old.containerView.removeFromSuperview()
         let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url, delegate: self, incognito: false,
@@ -995,6 +1073,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         old.close()
         if window?.isKeyWindow == true { focusPage() }
     }
+
+    private var closingRetainers: [ObjectIdentifier: ClosingBrowserRetainer] = [:]
 
     /// A navigation the other engine has to show (ProtectedMediaSites): this window's page opens
     /// again there, a turn later (not from inside Chromium's navigation callback).
@@ -1112,7 +1192,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard (notification.object as? NSWindow) === window else { return }
+        guard let window, (notification.object as? NSWindow) === window else { return }
+        PermissionPromptCoordinator.cancelPending(for: window)
+        if let m = mouseNavMonitor { NSEvent.removeMonitor(m); mouseNavMonitor = nil }
         endPeek()
         if browser == nil { app.removeLittleWindow(self) }
     }
@@ -1160,9 +1242,12 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             return
         }
         guard w === commandPanel, commandBar.isOpen else { return }
-        if Date().timeIntervalSince(commandBarOpenedAt) < 0.6 {
+        if WindowActivationPolicy.shouldReclaimCommandBarFocus(appActive: NSApp.isActive, isOpen: commandBar.isOpen,
+                                                               elapsed: Date().timeIntervalSince(commandBarOpenedAt)) {
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.commandBar.isOpen else { return }
+                guard let self, WindowActivationPolicy.shouldReclaimCommandBarFocus(
+                    appActive: NSApp.isActive, isOpen: self.commandBar.isOpen,
+                    elapsed: Date().timeIntervalSince(self.commandBarOpenedAt)) else { return }
                 self.commandPanel.makeKeyAndOrderFront(nil)
             }
             return
@@ -1255,7 +1340,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func browser(_ browser: NicheBrowser, devToolsPageBounds bounds: NSRect) {}
     func browser(_ browser: NicheBrowser, devToolsDocked docked: Bool) {}
     func browser(_ browser: NicheBrowser, didChangeFullscreen fullscreen: Bool) {
-        guard let window else { return }
+        guard let window, !isPeek else { return }
         pageFullscreen = fullscreen
         if fullscreen != window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
     }
@@ -1340,10 +1425,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func browser(_ browser: NicheBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) {
         // The main window's sheet. A quiet notification deny here would save a block for the
         // site that its tabs then hit too (#137).
-        let alert = AppDialog(title: PermissionPrompt.message(origin: origin, kinds: kinds),
-                              actions: [DialogAction("Allow"), DialogAction("Block", role: .cancel)])
-        guard let window else { completion(false); return }
-        alert.present(over: window) { resp in completion(resp == .alertFirstButtonReturn) }
+        PermissionPromptCoordinator.present(origin: origin, kinds: kinds, over: window, completion: completion)
     }
 
     func browserDidReceiveFocus(_ browser: NicheBrowser) {}
@@ -1803,7 +1885,8 @@ final class LittleToolbarView: NSView {
             let q = pill.convert(p, from: self)
             if link.frame.contains(q) { actions.copyURL() }
             else if !profileChip.isHidden, profileChip.frame.contains(q) { actions.showProfileMenu(profileChip) }
-            else if !puzzle.frame.contains(q) { actions.openCommandBar() }
+            else if puzzle.frame.contains(q) { actions.showExtensionsMenu(puzzle) }
+            else { actions.openCommandBar() }
         }
     }
 }
@@ -2055,5 +2138,49 @@ final class LittleSpacesPopup: NSView, NSTextFieldDelegate {
         let p = convert(event.locationInWindow, from: nil)
         if close.frame.contains(p) { onClose(); return }
         if let i = rows.firstIndex(where: { $0.frame.contains(p) }), list.indices.contains(i) { onPick(list[i].id) }
+    }
+}
+
+
+/// Keeps a replaced `NicheBrowser` alive until CEF finishes its async close (`browserDidClose`)
+/// without forwarding late callbacks to `LittleWindowController`.
+private final class ClosingBrowserRetainer: NSObject, NicheBrowserDelegate {
+    private var browser: NicheBrowser?
+    private let onClosed: @MainActor (ObjectIdentifier) -> Void
+
+    init(browser: NicheBrowser, onClosed: @escaping @MainActor (ObjectIdentifier) -> Void) {
+        self.browser = browser
+        self.onClosed = onClosed
+    }
+
+    func browser(_ browser: NicheBrowser, didChangeTitle title: String) {}
+    func browser(_ browser: NicheBrowser, didChangeURL url: String) {}
+    func browser(_ browser: NicheBrowser, didChangeLoading loading: Bool, canGoBack: Bool, canGoForward: Bool) {}
+    func browser(_ browser: NicheBrowser, didChangeProgress progress: Double) {}
+    func browser(_ browser: NicheBrowser, didFinishLoadingURL url: String, title: String, statusCode: Int) {}
+    func browser(_ browser: NicheBrowser, didLoadFavicon image: NSImage, forURL iconURL: String) {}
+    func browser(_ browser: NicheBrowser, didChangeStatusMessage message: String) {}
+    func browser(_ browser: NicheBrowser, didReportThemeColor hex: String) {}
+    func browser(_ browser: NicheBrowser, didChangeFullscreen fullscreen: Bool) {}
+    func browser(_ browser: NicheBrowser, requestsNewTabWithURL url: String, inBackground background: Bool) {}
+    func browser(_ browser: NicheBrowser, popupHostForURL url: String, inBackground background: Bool) -> NicheBrowser? { nil }
+    func devToolsHostView(for browser: NicheBrowser) -> NSView? { nil }
+    func browser(_ browser: NicheBrowser, didCreateDevToolsView view: NSView) {}
+    func browserDidCloseDevTools(_ browser: NicheBrowser) {}
+    func browser(_ browser: NicheBrowser, didCreateHostWindow window: NSWindow) {}
+    func browser(_ browser: NicheBrowser, devToolsPageBounds bounds: NSRect) {}
+    func browser(_ browser: NicheBrowser, devToolsDocked docked: Bool) {}
+    func browser(_ browser: NicheBrowser, handleKeyEvent event: NSEvent) -> Bool { false }
+    func browser(_ browser: NicheBrowser, handleUnhandledKeyEvent event: NSEvent) -> Bool { false }
+    func browser(_ browser: NicheBrowser, didUpdateDownload download: NicheDownloadInfo) {}
+    func browser(_ browser: NicheBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) {
+        completion(false)
+    }
+    func browserDidReceiveFocus(_ browser: NicheBrowser) {}
+    func browserDidClose(_ browser: NicheBrowser) {
+        let id = ObjectIdentifier(browser)
+        self.browser = nil
+        let done = onClosed
+        DispatchQueue.main.async { MainActor.assumeIsolated { done(id) } }
     }
 }

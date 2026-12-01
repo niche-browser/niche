@@ -146,7 +146,10 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
             rt.browser.delegate = self
             add(rt)
             if inRightProfile(rt) { log(tabID, "moves its page in from another window"); return rt }
-            release(tabID)?.browser.close()
+            if let old = release(tabID) {
+                closingBrowsers[ObjectIdentifier(old.browser)] = old.browser
+                old.browser.close()
+            }
         }
         log(tabID, "opens a page for \(site(tab.url, tabID))")
         if sleptTabs.remove(tabID) != nil { Perf.begin(.tabWake, tabID.uuidString) }
@@ -471,6 +474,9 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
     }
 
     func browser(_ browser: NicheBrowser, didCreateHostWindow window: NSWindow) {
+        if let id = tabID(of: browser) {
+            ExtensionActions.shared.noteBrowserCreated(browser, tab: id)
+        }
         delegate?.browserManagerPageWindowsChanged(focus: tabID(of: browser) == visibleTabID)
     }
 
@@ -740,7 +746,10 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         for id in runtimes.keys where store.item(id)?.isTab != true { unload(id) }
         sleptTabs = sleptTabs.filter { store.item($0)?.isTab == true }
         for (id, rt) in runtimes where store.item(id)?.isTab == true && !inRightProfile(rt) {
-            release(id)?.browser.close()
+            if let old = release(id) {
+                closingBrowsers[ObjectIdentifier(old.browser)] = old.browser
+                old.browser.close()
+            }
         }
     }
 
@@ -982,7 +991,7 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
             rt.autoPictureInPicture = rt.pendingAutoPictureInPicture
             rt.pendingAutoPictureInPicture = false
             // The request from leaving the tab landed after the user came back.
-            if rt.autoPictureInPicture, id == visibleTabID, !windowCovered { browser.exitPictureInPicture() }
+            if rt.autoPictureInPicture, visibleTabIDs.contains(id), !windowCovered { browser.exitPictureInPicture() }
         } else {
             rt.autoPictureInPicture = false
         }
@@ -993,6 +1002,8 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
 
     func browser(_ browser: NicheBrowser, didChangeTitle title: String) {
         guard let id = tabID(of: browser) else { return }
+        let existing = store.item(id)?.tab?.savedTitle ?? ""
+        guard NavigationURLFilter.shouldApplyTitle(title, replacing: existing) else { return }
         store.updateTab(id, title: title)
         delegate?.browserManagerDidUpdate(id)
     }
@@ -1040,7 +1051,11 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         case .next: op = "nexttrack"
         case .dismiss: op = "pause"; nowPlaying?.remove(id)
         case .pictureInPicture:
-            requestPictureInPicture(id, automatic: false)
+            if runtimes[id]?.browser.isInPictureInPicture == true {
+                runtimes[id]?.browser.exitPictureInPicture()
+            } else {
+                requestPictureInPicture(id, automatic: false)
+            }
             return
         case .setVolume(let v):
             nowPlaying?.update(id) { $0.volume = v }
@@ -1195,11 +1210,17 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         runtimes[id]?.navigationRevision &+= 1
         // A quiet page that navigates leaves the player; a playlist moving on keeps its card.
         if !browser.isAudible { nowPlaying?.remove(id) }
-        // Our own error page is a data: URL; keep the real address in the model.
-        if url.hasPrefix("data:text/html;base64,") { return }
+        // Internal error pages and data-URI error pages must not overwrite the tab's real address.
+        guard NavigationURLFilter.shouldPersistChangedURL(url) else { return }
+        let previousURL = store.item(id)?.tab?.url ?? ""
         // A restored page has no address yet when it is shown.
         if id == visibleTabID { Perf.visibleSite(browser.isIncognito ? nil : SiteNames.siteHost(of: url)) }
         store.updateTab(id, url: url)
+        if NavigationURLFilter.shouldRecordSPAVisit(previousURL: previousURL, newURL: url,
+                                                    hasCommittedLoad: browser.hasCommittedLoad,
+                                                    isIncognito: browser.isIncognito) {
+            store.recordVisit(url: url, title: browser.currentTitle, profileID: store.profileID(item: id))
+        }
         if !browser.isIncognito { LiveFolderManager.shared.pageChanged(tab: id, to: url) }
         delegate?.browserManagerDidUpdate(id)
     }
@@ -1393,11 +1414,19 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
 
     func browser(_ browser: NicheBrowser, popupHostForURL url: String, inBackground background: Bool) -> NicheBrowser? {
         if url.lowercased().hasPrefix("niche:") { return nil }
-        let sourceSpace = tabID(of: browser).flatMap { store.spaceID(ofItem: $0) }
-        let tab = store.createTab(url: url, in: sourceSpace, select: !background, window: windowID)
+        let source = tabID(of: browser)
+        let sourceSpace = source.flatMap { store.spaceID(ofItem: $0) }
+        let parentIndex = source.flatMap { id -> Int? in
+            guard let it = store.item(id), let p = it.parentID, store.rootContainer(of: id) != nil,
+                  case .today = store.rootContainer(of: id)! else { return nil }
+            return (store.item(p)?.children.firstIndex(of: id) ?? -1) + 1
+        }
+        let tab = store.createTab(url: url, in: sourceSpace, select: !background,
+                                  parent: parentIndex != nil ? source.flatMap { store.item($0)?.parentID } : nil,
+                                  index: parentIndex, window: windowID)
         if background { store.markUnread(tab.id, true) }
         let host = makePopupHost(for: tab.id, opener: browser)
-        if !background { show(tab.id, focus: true) }
+        if !background, visibleTabIDs.count <= 1 { show(tab.id, focus: true) }
         return host
     }
 
@@ -1553,10 +1582,7 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
     }
 
     func browser(_ browser: NicheBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) {
-        let alert = AppDialog(title: PermissionPrompt.message(origin: origin, kinds: kinds),
-                              actions: [DialogAction("Allow"), DialogAction("Block", role: .cancel)])
-        guard let window = container.window else { completion(false); return }
-        alert.present(over: window) { resp in completion(resp == .alertFirstButtonReturn) }
+        PermissionPromptCoordinator.present(origin: origin, kinds: kinds, over: container.window, completion: completion)
     }
 
     func browserDidReceiveFocus(_ browser: NicheBrowser) {

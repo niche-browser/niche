@@ -40,7 +40,7 @@ final class PictureInPictureChrome {
     private static let frameKey = "NichePictureInPictureFrame"
 
     private var overlays: [ObjectIdentifier: PictureInPictureOverlay] = [:]
-    private var observers: [NSObjectProtocol] = []
+    private var windowObservers: [ObjectIdentifier: [NSObjectProtocol]] = [:]
 
     private init() {}
 
@@ -64,16 +64,20 @@ final class PictureInPictureChrome {
         overlay.controls.address = address
         window.addChildWindow(overlay, ordered: .above)
         overlay.orderFront(nil)
-        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.prune() }
-        })
-        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak overlay, weak window] _ in
-            Task { @MainActor in
-                guard let overlay, let window else { return }
-                overlay.setFrame(window.frame, display: false)
-                PictureInPictureChrome.shared.remember(window.frame)
+        let key = ObjectIdentifier(window)
+        let obs: [NSObjectProtocol] = [
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.prune() }
+            },
+            NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak overlay, weak window] _ in
+                Task { @MainActor in
+                    guard let overlay, let window else { return }
+                    overlay.setFrame(window.frame, display: false)
+                    PictureInPictureChrome.shared.remember(window.frame)
+                }
             }
-        })
+        ]
+        windowObservers[key, default: []].append(contentsOf: obs)
     }
 
     /// Chromium's PiP widget: a floating NativeWidgetMac window titled
@@ -134,6 +138,9 @@ final class PictureInPictureChrome {
             overlay.parent?.removeChildWindow(overlay)
             overlay.orderOut(nil)
             overlays[id] = nil
+            if let obs = windowObservers.removeValue(forKey: id) {
+                obs.forEach(NotificationCenter.default.removeObserver)
+            }
         }
     }
 }

@@ -179,7 +179,7 @@ final class PaneToolbarView: NSView {
         var m = Model()
         let palette = store.focusedSpace(window: ui.windowID).theme.palette
         let item = paneTabID.flatMap { store.item($0) } ?? (paneTabID == nil ? store.selectedTab(window: ui.windowID) : nil)
-        m.inSplit = paneTabID != nil && ui.splitPaneIDs.count > 1
+        m.inSplit = !onChrome && paneTabID != nil && ui.splitPaneIDs.count > 1
         m.focusedPane = paneTabID == nil || store.selectedTabID(window: ui.windowID) == paneTabID
         m.hovered = m.inSplit && hovered
         let nav = paneTabID.map { ui.navState(for: $0) }
@@ -337,7 +337,8 @@ final class PaneToolbarView: NSView {
             case .forward(let enabled):
                 return glyph("forward", "chevron.right", help: wide ? "" : "Go Forward (⌘])", enabled: enabled, width: Self.navWidth) { if !wide { $0.navigate("goForward") } }
             case .reload(let loading, let enabled):
-                return glyph("reload", loading ? "xmark" : "arrow.clockwise", help: enabled ? "Refresh (⌘R)" : "", enabled: enabled,
+                return glyph("reload", loading ? "xmark" : "arrow.clockwise",
+                             help: enabled ? (loading ? "Stop Loading (⌘.)" : "Refresh (⌘R)") : "", enabled: enabled,
                              width: Self.navWidth, animated: enabled) { if !wide { $0.navigate("reload") } }
             case .copyURL:
                 return glyph("copy", "link", help: "Copy URL (⇧⌘C)", width: 28) { $0.actions.performAction("copyURL") }

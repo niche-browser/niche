@@ -58,6 +58,7 @@ extension SidebarUIState {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, !self.libraryHovered, !self.downloadsListHovered else { return }
+                if DownloadSafetyPolicy.preventsAutoClose(hasHeldDownload: DownloadHistory.shared.live.contains(where: \.awaitingDecision)) { return }
                 self.downloadsListOpen = false
             }
         }
@@ -372,7 +373,9 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
     private let age = NSTextField.sidebarLabel(size: Design.TextSize.detail.rawValue)
     private let progress = DownloadProgressBar()
     private var buttons: [SidebarGlyphButton] = []
+    private var decisionButtons: [TrayDecisionButton] = []
     private var shownButtons: [DownloadAction] = []
+    private var shownAsDecisionPills = false
     private var downAt: NSPoint?
     /// Set by the tray, which follows the pointer for all its rows.
     var hovering = false { didSet { if hovering != oldValue { refreshHover() } } }
@@ -450,36 +453,66 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
 
     /// "54 seconds ago", "6 minutes ago"; progress and time left, "Paused", "Failed to Download" or
     /// "Cancelled" (DownloadRow).
+    private var alwaysShowsActions: Bool {
+        listed.map { DownloadSafetyPolicy.alwaysShowsActions(for: $0.state) } ?? false
+    }
+
+    private var showsActionControls: Bool {
+        hovering || alwaysShowsActions
+    }
+
     private func refreshAge() {
         guard let listed else { return }
-        let s = DownloadRow.subtitle(listed.state, now: now, detail: hovering ? .brief : .compact)
+        let s = DownloadRow.subtitle(listed.state, now: now, detail: showsActionControls ? .brief : .compact)
         if age.stringValue != s { age.stringValue = s }
         age.textColor = listed.state.isWarning ? Design.dangerNS : colors.ink(.secondary)
         setAccessibilityLabel(listed.name + ", " + s)
     }
 
     private func setButtons(_ actions: [DownloadAction]) {
-        guard actions != shownButtons else { for b in buttons { b.colors = colors }; return }
+        let usePills = alwaysShowsActions
+        guard actions != shownButtons || usePills != shownAsDecisionPills else {
+            for b in buttons { b.colors = colors }
+            for b in decisionButtons { b.colors = colors }
+            return
+        }
         shownButtons = actions
+        shownAsDecisionPills = usePills
         buttons.forEach { $0.removeFromSuperview() }
-        buttons = actions.map { action in
-            let b = SidebarGlyphButton(symbol: action.symbol, size: Design.Space.controlCompact, iconSize: Design.Icon.small, weight: .semibold,
-                                       help: action.title, colors: colors) { [weak self] in
-                guard let self, let listed = self.listed else { return }
-                DownloadHistory.shared.perform(action, on: listed)
+        buttons = []
+        decisionButtons.forEach { $0.removeFromSuperview() }
+        decisionButtons = []
+        if usePills {
+            decisionButtons = actions.map { action in
+                let b = TrayDecisionButton(title: action.title, destructive: action == .discard, colors: colors) { [weak self] in
+                    guard let self, let listed = self.listed else { return }
+                    DownloadHistory.shared.perform(action, on: listed)
+                }
+                addSubview(b)
+                return b
             }
-            b.isHidden = !hovering
-            addSubview(b)
-            return b
+        } else {
+            buttons = actions.map { action in
+                let b = SidebarGlyphButton(symbol: action.symbol, size: Design.Space.controlCompact, iconSize: Design.Icon.small, weight: .semibold,
+                                           help: action.title, colors: colors) { [weak self] in
+                    guard let self, let listed = self.listed else { return }
+                    DownloadHistory.shared.perform(action, on: listed)
+                }
+                b.isHidden = !showsActionControls
+                addSubview(b)
+                return b
+            }
         }
     }
 
     private func refreshHover() {
+        let showPlate = hovering || alwaysShowsActions
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        plate.backgroundColor = (hovering ? colors.plate(.hover) : .clear).cgColor
+        plate.backgroundColor = (showPlate ? colors.plate(.hover) : .clear).cgColor
         CATransaction.commit()
-        for b in buttons { b.isHidden = !hovering }
+        for b in buttons { b.isHidden = !showsActionControls }
+        for b in decisionButtons { b.isHidden = false }
         refreshAge()
         needsLayout = true
     }
@@ -494,12 +527,22 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
         var right = bounds.width - m.plateInset - m.plateTextInset
         let side = Design.Space.controlCompact
         var bx = bounds.width - m.plateInset - Design.Space.s
-        for b in buttons.reversed() {
-            bx -= side
-            b.frame = NSRect(x: bx, y: (bounds.height - side) / 2, width: side, height: side)
-            bx -= Design.Space.xxs
+        if !decisionButtons.isEmpty {
+            for b in decisionButtons.reversed() {
+                let w = b.fittingWidth
+                bx -= w
+                b.frame = NSRect(x: bx, y: (bounds.height - side) / 2, width: w, height: side)
+                bx -= Design.Space.xs
+            }
+            if let first = decisionButtons.first { right = first.frame.minX - Design.Space.s }
+        } else {
+            for b in buttons.reversed() {
+                bx -= side
+                b.frame = NSRect(x: bx, y: (bounds.height - side) / 2, width: side, height: side)
+                bx -= Design.Space.xxs
+            }
+            if showsActionControls, let first = buttons.first { right = first.frame.minX - Design.Space.s }
         }
-        if hovering, let first = buttons.first { right = first.frame.minX - Design.Space.s }
         // HStack(spacing: 13); VStack(spacing: -1) of 17 + 15, centred on the thumbnail; with a bar
         // the two lines move up to leave it room under them.
         let x = 8 + t + 13, w = max(0, right - x)
@@ -659,5 +702,80 @@ final class DownloadProgressBar: NSView {
         move.repeatCount = .infinity
         move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         fill.add(move, forKey: Self.sweepKey)
+    }
+}
+
+
+/// Labeled Keep / Delete pill shown on held download rows so decisions never depend on hover-only icons.
+@MainActor
+private final class TrayDecisionButton: NSView {
+    private let action: () -> Void
+    private let destructive: Bool
+    var colors = SidebarColors() { didSet { refresh() } }
+    private let label = NSTextField.sidebarLabel(size: Design.TextSize.caption.rawValue, weight: .semibold)
+    private var hovering = false { didSet { if hovering != oldValue { refresh() } } }
+
+    init(title: String, destructive: Bool, colors: SidebarColors, action: @escaping () -> Void) {
+        self.destructive = destructive
+        self.colors = colors
+        self.action = action
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = Design.Radius.inset
+        layer?.cornerCurve = .continuous
+        label.stringValue = title
+        addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    var fittingWidth: CGFloat {
+        ceil(label.intrinsicContentSize.width) + 2 * Design.Space.m
+    }
+
+    private func refresh() {
+        let baseFill = destructive
+            ? Design.dangerNS.withAlphaComponent(hovering ? Design.Fill.hover.rawValue : Design.Fill.subtle.rawValue)
+            : colors.plate(hovering ? .selected : .hover)
+        label.textColor = destructive ? Design.dangerNS : colors.ink(.primary)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = baseFill.cgColor
+        CATransaction.commit()
+    }
+
+    override func layout() {
+        super.layout()
+        let text = ceil(label.intrinsicContentSize.width), h = ceil(label.intrinsicContentSize.height)
+        label.frame = NSRect(x: Design.Space.m - SidebarText.inset, y: (bounds.height - h) / 2, width: text + 2 * SidebarText.inset, height: h)
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHiddenOrHasHiddenAncestor && frame.contains(point) ? self : nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas where t.owner === self { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func viewDidHide() { hovering = false }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHiddenOrHasHiddenAncestor else { return false }
+        action()
+        return true
     }
 }

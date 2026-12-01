@@ -71,7 +71,9 @@ extension NSView {
     /// takes focus from an extension's popup only closes the popup (GitHub #87). See FirstClick.
     var takesClickFromChildWindow: Bool {
         guard let window, let key = NSApp.keyWindow else { return false }
-        return FirstClick.takes(appActive: NSApp.isActive, focusInWindow: key === window || key.parent === window,
+        let focusInGroup = WindowFocusGroup.sharesFocus(windowID: window.windowNumber, parentID: window.parent?.windowNumber,
+                                                        keyWindowID: key.windowNumber, keyParentID: key.parent?.windowNumber)
+        return FirstClick.takes(appActive: NSApp.isActive, focusInWindow: focusInGroup,
                                 closedPopup: ExtensionPopupWindow.closed(by: NSApp.currentEvent))
     }
 }
