@@ -206,13 +206,13 @@ diff --git a/cef/libcef/browser/download_manager_delegate_impl.cc b/cef/libcef/b
 +  if (sent ? sent->state == state : state == "|||0") {
 +    return;
 +  }
-+  // Niche: deliver directly to the client even when GetMainFrame() is null
-+  // (e.g. while a download's originating tab is navigating or closing).
++  // CEF drops a message with no frame to carry it; send it with a later update
++  // rather than remember it as sent.
 +  CefRefPtr<CefClient> client = browser->GetClient();
-+  if (!client) {
++  CefRefPtr<CefFrame> frame = browser->GetMainFrame();
++  if (!client || !frame) {
 +    return;
 +  }
-+  CefRefPtr<CefFrame> frame = browser->GetMainFrame();
 +  if (!sent) {
 +    auto data = std::make_unique<NicheSentSafety>();
 +    sent = data.get();
