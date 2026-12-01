@@ -157,7 +157,8 @@ final class ExtensionSidePanelController: NSObject, @preconcurrency NicheBrowser
         let sameExtension = state.map { $0.extensionID == wanted.extensionID && $0.profile == wanted.profile } ?? false
         state = wanted
         NicheLog.note("side panel shows \(wanted.extensionID) in \(wanted.profile)")
-        let entry = ExtensionStore.shared.entries.first { $0.extensionID == wanted.extensionID }
+        let entry = ExtensionStore.shared.entries(inProfile: wanted.profile).first { $0.extensionID == wanted.extensionID }
+            ?? ExtensionStore.shared.entries.first { $0.extensionID == wanted.extensionID }
         shell.sidePanel.show(name: entry?.name ?? "Extension", icon: entry?.icon)
         if sameExtension, let browser {
             // Another page of the same panel (chrome.sidePanel.setOptions with a new path).
@@ -165,10 +166,10 @@ final class ExtensionSidePanelController: NSObject, @preconcurrency NicheBrowser
         } else {
             closeBrowser()
             let b = NicheBrowser(frame: NSRect(x: 0, y: 0, width: ExtensionSidePanelWidth.initial, height: 600), url: wanted.url,
-                               delegate: self, incognito: false, profilePath: profilePath)
+                               delegate: self, incognito: owner?.isIncognito ?? false, profilePath: profilePath)
             browser = b
             if let host = b.hostWindow { attach(host) }
-            Task { [weak self] in await self?.resolvePageTarget(of: b) }
+            if b.isCreated { Task { [weak self] in await self?.resolvePageTarget(of: b) } }
         }
         shell.sidePanelWidth = Self.savedWidth
     }
@@ -305,6 +306,7 @@ final class ExtensionSidePanelController: NSObject, @preconcurrency NicheBrowser
     func browser(_ browser: NicheBrowser, didCreateHostWindow window: NSWindow) {
         guard self.browser === browser else { return }
         attach(window)
+        if pageTarget == nil { Task { [weak self] in await self?.resolvePageTarget(of: browser) } }
     }
     func browser(_ browser: NicheBrowser, devToolsPageBounds bounds: NSRect) {}
     func browser(_ browser: NicheBrowser, devToolsDocked docked: Bool) {}
@@ -312,7 +314,11 @@ final class ExtensionSidePanelController: NSObject, @preconcurrency NicheBrowser
     func browser(_ browser: NicheBrowser, handleUnhandledKeyEvent event: NSEvent) -> Bool { app.handleUnhandledKey(event) }
     func browser(_ browser: NicheBrowser, didUpdateDownload download: NicheDownloadInfo) { app.main.browserManager(download: download) }
     func browser(_ browser: NicheBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) {
-        completion(false)
+        if let owner {
+            owner.browsers.browser(browser, requestsPermissionForOrigin: origin, kinds: kinds, completion: completion)
+        } else {
+            completion(false)
+        }
     }
     func browserDidReceiveFocus(_ browser: NicheBrowser) {}
     /// window.close() in the panel page (MetaMask's "switch to popup view" does it): the panel goes.

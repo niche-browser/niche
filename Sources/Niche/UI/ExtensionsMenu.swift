@@ -17,12 +17,25 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         return menu
     }
 
+    private var activeMainWindow: MainWindowController {
+        if let key = NSApp.keyWindow,
+           let match = app.mainWindows.first(where: { w in
+               guard let win = w.window else { return false }
+               return WindowFocusGroup.sharesFocus(windowID: win.windowNumber, parentID: win.parent?.windowNumber,
+                                                   keyWindowID: key.windowNumber, keyParentID: key.parent?.windowNumber)
+           }) {
+            return match
+        }
+        return app.main
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let store = ExtensionStore.shared
         store.reload()
-        let entries = app.main.extensionEntries.sorted { $0.name < $1.name }
-        let profile = app.main.profileDirectoryName, tab = app.main.selectedTabID
+        let target = activeMainWindow
+        let entries = target.extensionEntries.sorted { $0.name < $1.name }
+        let profile = target.profileDirectoryName, tab = target.selectedTabID
         for e in entries {
             let item = NSMenuItem(title: e.name, action: #selector(runExtension(_:)), keyEquivalent: "")
             item.target = self
@@ -143,7 +156,7 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     /// Dia runs the extension's toolbar action on the current tab (Chrome's popup, hung
     /// under the toolbar's right end); see MainWindowController.runExtensionAction.
     func runAction(id: String) {
-        app.main.runExtensionAction(id)
+        activeMainWindow.runExtensionAction(id)
     }
 
     @objc private func addExtension() { openTab("https://chromewebstore.google.com/category/extensions") }

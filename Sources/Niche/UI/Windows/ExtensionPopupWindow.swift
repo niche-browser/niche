@@ -298,13 +298,13 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Nic
           return [w, h]; })()
         """
 
-    static func open(url: String, anchor: NSPoint, app: AppDelegate) {
+    static func open(url: String, anchor: NSPoint, app: AppDelegate, profilePath: String? = nil, incognito: Bool = false) {
         current?.close()
-        let w = ExtensionPageWindow(url: url, anchor: anchor, app: app)
+        let w = ExtensionPageWindow(url: url, anchor: anchor, app: app, profilePath: profilePath, incognito: incognito)
         current = w
     }
 
-    private init(url: String, anchor: NSPoint, app: AppDelegate) {
+    private init(url: String, anchor: NSPoint, app: AppDelegate, profilePath: String?, incognito: Bool) {
         self.app = app
         let start = NSSize(width: 360, height: 240)
         let tl = ExtensionPopupWindow.placement(anchor: anchor, width: start.width)
@@ -323,7 +323,7 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Nic
         alphaValue = 0   // shown once the page has a size
         setFrame(frame(for: start), display: false)
 
-        let b = NicheBrowser(frame: pageRect, url: url, delegate: self)
+        let b = NicheBrowser(frame: pageRect, url: url, delegate: self, incognito: incognito, profilePath: profilePath)
         browser = b
         let v = b.containerView
         v.frame = pageRect

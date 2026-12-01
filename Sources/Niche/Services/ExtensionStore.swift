@@ -324,7 +324,9 @@ final class ExtensionStore {
         let added = ExtensionInstallNotice.added(before: entries.map(\.extensionID), after: next.map(\.extensionID), firstRead: !hasRead)
         hasRead = true
         entries = next
-        pinned.removeAll { id in !entries.contains { $0.extensionID == id } }
+        let installedIDs = Set(entries.map(\.extensionID))
+        let readSucceeded = !profiles.isEmpty && profiles.allSatisfy { live[$0] != nil || !(settings[$0] ?? [:]).isEmpty }
+        pinned.removeAll { id in ExtensionPinRetention.prune(pinned: [id], installedIDs: installedIDs, readSucceeded: readSucceeded).isEmpty }
         noteProxyControllers(settings: settings)
         for id in added {
             NotificationCenter.default.post(name: .nicheExtensionAdded, object: nil, userInfo: ["id": id])

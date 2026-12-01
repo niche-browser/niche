@@ -445,14 +445,15 @@ final class SidebarTopBarView: NSView {
             sw.removeFromSuperview()
             switcher = nil
         }
+        let reloadHelp = ui.isLoading ? "Stop Loading (⌘.)" : "Refresh (⌘R)"
         if compact {
             shown.append(button("back", symbol: "chevron.left", help: "Go Back (⌘[)", size: 32, height: 32, iconSize: Design.Icon.bar, active: active, enabled: ui.canGoBack) { [weak self] in self?.actions.goBack() })
             shown.append(button("forward", symbol: "chevron.right", help: "Go Forward (⌘])", size: 32, height: 32, iconSize: Design.Icon.bar, active: active, enabled: ui.canGoForward) { [weak self] in self?.actions.goForward() })
-            shown.append(button("reload", symbol: reloadSymbol, help: "Refresh (⌘R)", size: 32, height: 32, iconSize: Design.Icon.bar, active: active, animated: true) { [weak self] in self?.actions.reload() })
+            shown.append(button("reload", symbol: reloadSymbol, help: tab != nil ? reloadHelp : "", size: 32, height: 32, iconSize: Design.Icon.bar, active: active, enabled: tab != nil, animated: tab != nil) { [weak self] in self?.actions.reload() })
         } else if devNav {
             shown.append(button("dback", symbol: "chevron.left", help: "Go Back (⌘[)", size: 34, height: 28, iconSize: Design.Icon.bar, active: nil, enabled: ui.canGoBack) { [weak self] in self?.actions.goBack() })
             shown.append(button("dforward", symbol: "chevron.right", help: "Go Forward (⌘])", size: 34, height: 28, iconSize: Design.Icon.bar, active: nil, enabled: ui.canGoForward) { [weak self] in self?.actions.goForward() })
-            shown.append(button("dreload", symbol: reloadSymbol, help: "Refresh (⌘R)", size: 24, height: 24, iconSize: Design.Icon.bar, active: nil, animated: true) { [weak self] in self?.actions.reload() })
+            shown.append(button("dreload", symbol: reloadSymbol, help: reloadHelp, size: 24, height: 24, iconSize: Design.Icon.bar, active: nil, animated: true) { [weak self] in self?.actions.reload() })
         }
         for (k, b) in buttons where !shown.contains(where: { $0 === b }) {
             b.removeFromSuperview()
@@ -725,6 +726,7 @@ final class SidebarURLPill: NSView {
     private let label = NSTextField.sidebarLabel(size: Design.TextSize.body.rawValue)
     private let tip: ArcTooltipAnchorView
     private var accessories: [NSView] = []
+    private var accessoryViews: [String: NSView] = [:]
     /// What each of `accessories` is, in order.
     private(set) var shownItems: [ToolbarComposition.Item] = []
     private var hovering = false { didSet { if hovering != oldValue { refreshFill() } } }
@@ -788,39 +790,86 @@ final class SidebarURLPill: NSView {
     /// (while they leave the address room), Copy Link, then the Site Control Center's sliders,
     /// which show with no extension installed too (#226).
     private func refreshAccessories(animated: Bool) {
-        accessories.forEach { $0.removeFromSuperview() }
-        accessories = []
-        shownItems = []
-        guard showAccessories, hasTab, let m = model, let actions else { needsLayout = true; return }
+        guard showAccessories, hasTab, let m = model, let actions else {
+            for v in accessories { v.removeFromSuperview() }
+            accessories = []
+            accessoryViews = [:]
+            shownItems = []
+            needsLayout = true
+            return
+        }
         pinsInField = PinnedExtensionGrid.fitsInURLField(count: m.pinned.count, fieldWidth: bounds.width)
         let icons = Dictionary(m.pinned.map { ($0.0, $0.2) }, uniquingKeysWith: { a, _ in a })
+        var nextViews: [NSView] = []
+        var nextItems: [ToolbarComposition.Item] = []
+        var keptKeys: Set<String> = []
+        var addedViews: [NSView] = []
         for item in ToolbarComposition.urlFieldAccessories(pinnedExtensions: m.pinned.map(\.0), fieldWidth: bounds.width) {
             switch item {
             case .pinnedExtension(let id):
-                let b = ToolbarGlyphButton()
+                let key = "ext:" + id
+                keptKeys.insert(key)
+                let b: ToolbarGlyphButton
+                if let existing = accessoryViews[key] as? ToolbarGlyphButton {
+                    b = existing
+                } else {
+                    b = ToolbarGlyphButton()
+                    accessoryViews[key] = b
+                    addSubview(b)
+                    addedViews.append(b)
+                }
                 // Arc's pinned extension buttons have no tooltip (#106), unless they can't run here.
                 b.configure(symbol: nil, image: icons[id] ?? nil, help: protectedMedia.map(ExtensionStore.offOnProtectedMedia) ?? "",
                             enabled: protectedMedia == nil, width: 28, iconSize: Design.Icon.image, tint: colors.textSecondary,
                             hover: colors.plate(.hover))
                 b.action = { actions.runExtension(id) }
                 b.menuProvider = { ExtensionStore.shared.entries.first { $0.extensionID == id }.map(ExtensionsMenu.iconMenu) }
-                accessories.append(b)
+                nextViews.append(b)
             case .copyURL:
-                let copy = SidebarGlyphButton(symbol: "link", size: 28, height: 28, iconSize: Design.Icon.bar, help: "Copy URL (⇧⌘C)", colors: colors) { actions.performAction("copyURL") }
+                let key = "copy"
+                keptKeys.insert(key)
+                let copy: SidebarGlyphButton
+                if let existing = accessoryViews[key] as? SidebarGlyphButton {
+                    copy = existing
+                    copy.colors = colors
+                } else {
+                    copy = SidebarGlyphButton(symbol: "link", size: 28, height: 28, iconSize: Design.Icon.bar, help: "Copy URL (⇧⌘C)", colors: colors) { actions.performAction("copyURL") }
+                    accessoryViews[key] = copy
+                    addSubview(copy)
+                    addedViews.append(copy)
+                }
+                copy.action = { actions.performAction("copyURL") }
                 copy.active = m.active
-                accessories.append(copy)
+                nextViews.append(copy)
             case .extensions:
-                let e = SidebarGlyphButton(symbol: "slider.horizontal.2.square", size: 28, height: 28, iconSize: Design.Icon.bar, help: "Extensions", colors: colors) { actions.showExtensionsMenu() }
+                let key = "extensions"
+                keptKeys.insert(key)
+                let e: SidebarGlyphButton
+                if let existing = accessoryViews[key] as? SidebarGlyphButton {
+                    e = existing
+                    e.colors = colors
+                } else {
+                    e = SidebarGlyphButton(symbol: "slider.horizontal.2.square", size: 28, height: 28, iconSize: Design.Icon.bar, help: "Extensions", colors: colors) { actions.showExtensionsMenu() }
+                    accessoryViews[key] = e
+                    addSubview(e)
+                    addedViews.append(e)
+                }
+                e.action = { actions.showExtensionsMenu() }
                 e.active = m.active
-                accessories.append(e)
+                nextViews.append(e)
             default:
                 continue
             }
-            shownItems.append(item)
+            nextItems.append(item)
         }
-        for v in accessories {
-            addSubview(v)
-            if animated {
+        for (k, v) in accessoryViews where !keptKeys.contains(k) {
+            v.removeFromSuperview()
+            accessoryViews[k] = nil
+        }
+        accessories = nextViews
+        shownItems = nextItems
+        if animated {
+            for v in addedViews {
                 v.alphaValue = 0
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = Design.Motion.fast

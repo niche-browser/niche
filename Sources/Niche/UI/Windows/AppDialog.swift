@@ -232,3 +232,75 @@ private struct AppDialogView: View {
         }
     }
 }
+
+
+/// Serializes concurrent permission prompts per window (`PermissionPromptQueue`) so overlapping
+/// site requests (e.g. camera + microphone + notifications) present sequentially instead of
+/// hitting `attachedSheet != nil` and returning `.abort` (permanent deny).
+@MainActor
+enum PermissionPromptCoordinator {
+    private struct Request: Equatable {
+        let id = UUID()
+        let origin: String
+        let kinds: UInt
+        static func == (lhs: Request, rhs: Request) -> Bool { lhs.id == rhs.id }
+    }
+
+    private final class WindowState {
+        weak var window: NSWindow?
+        var queue = PermissionPromptQueue<Request>()
+        var completions: [UUID: (Bool) -> Void] = [:]
+        init(window: NSWindow) { self.window = window }
+    }
+
+    private static var states: [ObjectIdentifier: WindowState] = [:]
+
+    static func present(origin: String, kinds: UInt, over window: NSWindow?, completion: @escaping (Bool) -> Void) {
+        guard let window else { completion(false); return }
+        let key = ObjectIdentifier(window)
+        let state = states[key] ?? {
+            let created = WindowState(window: window)
+            states[key] = created
+            return created
+        }()
+        let request = Request(origin: origin, kinds: kinds)
+        state.completions[request.id] = completion
+        switch state.queue.enqueue(request) {
+        case .presentNow(let next):
+            show(next, key: key, state: state)
+        case .queued:
+            break
+        }
+    }
+
+    static func cancelPending(for window: NSWindow) {
+        let key = ObjectIdentifier(window)
+        guard let state = states[key] else { return }
+        for req in state.queue.drainPending() {
+            state.completions.removeValue(forKey: req.id)?(false)
+        }
+        if !state.queue.isPresenting { states[key] = nil }
+    }
+
+    private static func show(_ request: Request, key: ObjectIdentifier, state: WindowState) {
+        guard let window = state.window, window.isVisible else {
+            state.completions.removeValue(forKey: request.id)?(false)
+            for pending in state.queue.drainPending() {
+                state.completions.removeValue(forKey: pending.id)?(false)
+            }
+            _ = state.queue.finishCurrent()
+            states[key] = nil
+            return
+        }
+        let alert = AppDialog(title: PermissionPrompt.message(origin: request.origin, kinds: request.kinds),
+                              actions: [DialogAction("Allow"), DialogAction("Block", role: .cancel)])
+        alert.present(over: window) { resp in
+            state.completions.removeValue(forKey: request.id)?(resp == .alertFirstButtonReturn)
+            if let next = state.queue.finishCurrent() {
+                show(next, key: key, state: state)
+            } else {
+                states[key] = nil
+            }
+        }
+    }
+}

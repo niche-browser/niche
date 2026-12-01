@@ -67,6 +67,7 @@ final class ShieldsService {
     /// One build at a time, in order: the last one asked for wins.
     @ObservationIgnored private let work = DispatchQueue(label: "niche.shields", qos: .utility)
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var needsAnotherLook = false
 
     /// How long after launch the first look for newer lists waits.
     private static let firstLook: TimeInterval = 8
@@ -137,7 +138,9 @@ final class ShieldsService {
         let extrasAdded = !Self.extras(next).subtracting(Self.extras(wanted)).isEmpty
         _ = slots.want(next)
         rebuild(all: false)
-        if regionalAdded || extrasAdded { look() }
+        if regionalAdded || extrasAdded {
+            if checking { needsAnotherLook = true } else { look() }
+        }
     }
 
     nonisolated private static func wantsRegional(_ lists: Set<ShieldsLists>) -> Bool { lists.contains { $0.groups.contains(.regional) } }
@@ -305,6 +308,10 @@ final class ShieldsService {
                 }
                 if didChange || me.wanted.contains(where: { me.engines[$0] == nil }) || !me.extrasPending.isEmpty { me.rebuild(all: didChange || !me.extrasPending.isEmpty) }
                 NicheLog.note("Shields: looked for newer lists, \(didChange ? "got some" : didReach ? "none" : "unreachable")")
+                if me.needsAnotherLook {
+                    me.needsAnotherLook = false
+                    me.look()
+                }
             }
         }
     }

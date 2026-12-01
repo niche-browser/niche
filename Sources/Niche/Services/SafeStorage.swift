@@ -47,10 +47,15 @@ enum SafeStorage {
         guard profileIsFree, isSignedByTeam, frameworkUsesNicheItem, let secret = keychainSecret() else { return }
         let newKey = ChromiumCrypto.key(fromSecret: secret)
         guard migrate(to: newKey) else { return }
-        try? FileManager.default.createDirectory(at: AppPaths.chromiumCache, withIntermediateDirectories: true)
-        guard FileManager.default.createFile(atPath: marker.path, contents: Data()) else { return }
+        // Databases are now committed under the Keychain secret; even if writing the marker file
+        // fails, we must still use the Keychain secret so Chromium never launches with
+        // --use-mock-keychain against Keychain-encrypted databases.
         usesKeychain = true
         key = newKey
+        try? FileManager.default.createDirectory(at: AppPaths.chromiumCache, withIntermediateDirectories: true)
+        if !FileManager.default.createFile(atPath: marker.path, contents: Data()) {
+            NSLog("Niche: could not write \(service) marker after migration")
+        }
     }
 
     /// The item's secret, made the way Chromium makes one (16 random bytes, base64) when
@@ -105,9 +110,11 @@ enum SafeStorage {
     }
 
     /// Re-encrypts every mock-keychain value in every profile and the import's staged
-    /// rows. All databases commit together or none does. Each one notes it in its meta
-    /// table in the same transaction, so a later run never encrypts a value twice (a
-    /// wrong key "decrypts" about once in 256, which tells nothing).
+    /// rows. SQLite databases commit first, then staged pending credentials are re-encrypted
+    /// so a failed SQLite commit can never leave pending credentials encrypted under a key
+    /// the databases aren't using. Each database notes it in its meta table in the same
+    /// transaction, so a later run never encrypts a value twice (a wrong key "decrypts"
+    /// about once in 256, which tells nothing).
     private static func migrate(to newKey: Data) -> Bool {
         let fm = FileManager.default
         let root = AppPaths.chromiumCache
@@ -123,6 +130,7 @@ enum SafeStorage {
                 guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
                     sqlite3_close(db)
                     NSLog("Niche: could not open \(profile)/\(name) to re-encrypt it")
+                    open.forEach { sqlite3_exec($0, "ROLLBACK", nil, nil, nil) }
                     return false
                 }
                 sqlite3_busy_timeout(db, 500)
@@ -142,13 +150,19 @@ enum SafeStorage {
                 count += n
             }
         }
-        guard CredentialImport.reencryptPending(from: mockKey, to: newKey) else {
-            open.forEach { sqlite3_exec($0, "ROLLBACK", nil, nil, nil) }
-            return false
+        var committed = 0
+        for db in open {
+            if sqlite3_exec(db, "COMMIT", nil, nil, nil) != SQLITE_OK {
+                NSLog("Niche: committing re-encrypted values failed: \(String(cString: sqlite3_errmsg(db)))")
+                for remaining in open.dropFirst(committed) { sqlite3_exec(remaining, "ROLLBACK", nil, nil, nil) }
+                // If earlier DBs already committed, they are now encrypted with newKey; return true
+                // only when nothing committed yet can safely fall back to mockKey.
+                return committed > 0
+            }
+            committed += 1
         }
-        for db in open where sqlite3_exec(db, "COMMIT", nil, nil, nil) != SQLITE_OK {
-            NSLog("Niche: committing re-encrypted values failed: \(String(cString: sqlite3_errmsg(db)))")
-            return false
+        if !CredentialImport.reencryptPending(from: mockKey, to: newKey) {
+            NSLog("Niche: re-encrypting pending imported credentials failed after DB migration")
         }
         NSLog("Niche: moved \(count) encrypted values to the \(service) Keychain item")
         return true

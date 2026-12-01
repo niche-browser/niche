@@ -1,5 +1,6 @@
 import AppKit
 import NicheCEF
+import NicheCore
 
 /// Arc's LiveCalendarClient for a Google Calendar favorite: a hidden page in the favorite's own
 /// profile reads today's events (CalendarPreview.fetchScript), then closes ("Live Calendar
@@ -25,6 +26,9 @@ final class LiveCalendarClient {
     private var timer: Timer?
     /// Calendar favorites seen lately (key → favorite URL and profile), refreshed by the timer.
     private var watched: [String: (favorite: String, profile: String?)] = [:]
+    /// Set when a periodic background refresh was skipped while Niche was inactive; flushed once active.
+    private var pendingActiveRefresh = false
+    private var activeObserver: NSObjectProtocol?
 
     private static func key(_ embed: String, _ profile: String?) -> String { embed + "|" + (profile ?? "") }
 
@@ -47,12 +51,28 @@ final class LiveCalendarClient {
                 MainActor.assumeIsolated {
                     let s = LiveCalendarClient.shared
                     ticks += 1
-                    if ticks % 10 == 0 { for w in s.watched.values { s.refresh(favorite: w.favorite, profilePath: w.profile) } }
+                    if ticks % 10 == 0 {
+                        if WindowActivationPolicy.shouldRunBackgroundHiddenFetch(appActive: NSApp.isActive, backgroundTest: HitchMonitor.background) {
+                            for w in s.watched.values { s.refresh(favorite: w.favorite, profilePath: w.profile) }
+                        } else {
+                            s.pendingActiveRefresh = true
+                        }
+                    }
                     NotificationCenter.default.post(name: LiveCalendarClient.changed, object: nil)
                 }
             }
             RunLoop.main.add(t, forMode: .common)
             timer = t
+        }
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                                                    object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.pendingActiveRefresh else { return }
+                    self.pendingActiveRefresh = false
+                    for w in self.watched.values { self.refresh(favorite: w.favorite, profilePath: w.profile, ifOlderThan: 60) }
+                }
+            }
         }
     }
 
@@ -76,6 +96,12 @@ final class LiveCalendarClient {
         if age > 0, let f = states[k]?.fetched, Date().timeIntervalSince(f) < age { then?(); return }
         if let then { waiting[k, default: []].append(then) }
         guard running[k] == nil else { return }
+        // Periodic background scrapes wait until Niche is active so Chromium never creates a
+        // hidden host window while the user is working in another app.
+        if then == nil, !WindowActivationPolicy.shouldRunBackgroundHiddenFetch(appActive: NSApp.isActive, backgroundTest: HitchMonitor.background) {
+            pendingActiveRefresh = true
+            return
+        }
         let now = Date(), cal = Calendar.current
         let from = cal.startOfDay(for: now)
         let to = cal.date(byAdding: .day, value: 2, to: from) ?? now.addingTimeInterval(2 * 86400)

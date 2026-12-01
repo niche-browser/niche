@@ -1499,8 +1499,20 @@ final class SidebarStore {
               let parent = items[targetID]?.parentID, let sid = spaceID(ofItem: targetID), let space = spaces[sid] else { return nil }
         guard liveFolder(containing: parent) == nil else { return nil }
         let inPinned = rootContainer(of: targetID) == .pinned(spaceID: sid)
-        let folder = createFolder(named: name, in: inPinned ? parent : space.pinnedContainerID,
-                                  index: inPinned ? items[parent]?.children.firstIndex(of: targetID) : nil)
+        let parentItem = items[parent]
+        let splitParentID = parentItem?.isSplit == true ? parentItem?.parentID : nil
+        let splitIndex = splitParentID.flatMap { items[$0]?.children.firstIndex(of: parent) }
+        let placement = FolderParentResolution.resolve(
+            targetID: targetID,
+            targetParentID: parent,
+            targetIndexInParent: parentItem?.children.firstIndex(of: targetID),
+            parentIsSplit: parentItem?.isSplit == true,
+            splitParentID: splitParentID,
+            splitIndexInParent: splitIndex,
+            inPinned: inPinned,
+            pinnedContainerID: space.pinnedContainerID
+        )
+        let folder = createFolder(named: name, in: placement.parentID, index: placement.index)
         moveItems([targetID] + tabIDs, to: folder.id, index: nil)
         return items[folder.id]
     }

@@ -72,13 +72,32 @@ final class JSONStore<T: Codable> {
     init(_ name: String) { url = AppPaths.file(name) }
 
     func load(or fallback: () -> T) -> T {
-        guard let data = try? Data(contentsOf: url) else { return fallback() }
-        do { return try Perf.time(.jsonLoad) { try decoder.decode(T.self, from: data) } } catch {
-            // Corrupt file: keep it aside for forensics and start fresh.
-            NicheLog.fault("\(url.lastPathComponent) unreadable, set aside as .corrupt: \(error)")
-            try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("corrupt"))
-            return fallback()
+        let fm = FileManager.default
+        let bak = url.appendingPathExtension("bak")
+        let order = JSONBackupRecovery.sources(primaryExists: fm.fileExists(atPath: url.path),
+                                               backupExists: fm.fileExists(atPath: bak.path))
+        for source in order {
+            let candidate = source == .primary ? url : bak
+            guard let data = try? Data(contentsOf: candidate) else { continue }
+            do {
+                let decoded = try Perf.time(.jsonLoad) { try decoder.decode(T.self, from: data) }
+                if source == .backup {
+                    NicheLog.fault("\(url.lastPathComponent) recovered from .bak")
+                }
+                return decoded
+            } catch {
+                if source == .primary {
+                    // Corrupt primary: remove any previous .corrupt so moveItem succeeds, keep aside for forensics, then try .bak.
+                    NicheLog.fault("\(url.lastPathComponent) unreadable, set aside as .corrupt: \(error)")
+                    let corrupt = url.appendingPathExtension("corrupt")
+                    try? fm.removeItem(at: corrupt)
+                    try? fm.moveItem(at: url, to: corrupt)
+                } else {
+                    NicheLog.fault("\(bak.lastPathComponent) unreadable, falling back to default: \(error)")
+                }
+            }
         }
+        return fallback()
     }
 
     func save(_ value: T, delay: TimeInterval = 0.4) {

@@ -85,7 +85,8 @@ class RenderHandler : public CefRenderProcessHandler {
     // Shields for this process: the lists' rules that inject scripts ("niche.shields", from
     // NicheCEF's NichePageStartInfo). One per process; a newer one (the lists were updated, a
     // switch in Settings changed) replaces it.
-    if (CefRefPtr<CefBinaryValue> blob = extra_info->GetBinary("niche.shields")) {
+    CefRefPtr<CefBinaryValue> blob = extra_info->GetBinary("niche.shields");
+    if (blob && blob->GetSize() > 0) {
       const size_t size = blob->GetSize();
       if (size != shields_size_) {
         std::vector<uint8_t> bytes(size);
@@ -97,6 +98,12 @@ class RenderHandler : public CefRenderProcessHandler {
         }
       }
       SetModes(extra_info->GetString("niche.shields.modes").ToString());
+    } else if (shields_) {
+      niche_shields_page_free(shields_);
+      shields_ = nullptr;
+      shields_size_ = 0;
+      site_modes_.clear();
+      standard_mode_ = 0;
     }
   }
 

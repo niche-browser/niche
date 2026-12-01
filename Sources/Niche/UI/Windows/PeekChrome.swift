@@ -59,10 +59,11 @@ final class PeekBarView: NSView {
         let fgDim = Design.barInkDim(onLight: light)
         let hover = Design.barFill(.selected, onLight: light)
         layer?.backgroundColor = fill.cgColor
-        back.configure(symbol: "arrow.left", image: nil, help: "Go Back (⌘[)", enabled: state.canGoBack, width: 37, iconSize: Design.Icon.bar, tint: fgDim, hover: hover)
-        forward.configure(symbol: "arrow.right", image: nil, help: "Go Forward (⌘])", enabled: state.canGoForward, width: 37, iconSize: Design.Icon.bar,
+        back.configure(symbol: "chevron.left", image: nil, help: "Go Back (⌘[)", enabled: state.canGoBack, width: 37, iconSize: Design.Icon.bar, tint: fgDim, hover: hover)
+        forward.configure(symbol: "chevron.right", image: nil, help: "Go Forward (⌘])", enabled: state.canGoForward, width: 37, iconSize: Design.Icon.bar,
                           tint: fgDim, hover: hover)
-        reload.configure(symbol: state.isLoading ? "xmark" : "arrow.clockwise", image: nil, help: "Refresh (⌘R)", enabled: true, width: 37,
+        reload.configure(symbol: state.isLoading ? "xmark" : "arrow.clockwise", image: nil,
+                         help: state.isLoading ? "Stop Loading (⌘.)" : "Refresh (⌘R)", enabled: true, width: 37,
                          iconSize: Design.Icon.bar, tint: fgDim, hover: hover, animated: true)
         let human = SuggestionEngine.humanURL(state.url)
         let host = AppSettings.siteKey(for: state.url) ?? human

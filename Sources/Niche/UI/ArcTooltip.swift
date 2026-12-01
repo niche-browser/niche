@@ -117,17 +117,19 @@ final class ArcTooltipController {
         func all<T: NSView>(_ v: NSView, _ t: T.Type) -> [T] { v.subviews.flatMap { ($0 as? T).map { [$0] } ?? all($0, t) } }
         if n == 0, let library = all(view, LibraryButtonView.self).first,
            let tip = all(library, ArcTooltipAnchorView.self).first(where: { $0.placement == .trailing }) {
-            show(for: tip)
+            show(for: tip, ignoreInactive: true)
             return
         }
         let cells = all(view, SpaceCellView.self).filter { $0.window != nil }.sorted { $0.screenFrame.minX < $1.screenFrame.minX }
         guard n >= 1, n <= cells.count else { return }
-        show(for: cells[n - 1])
+        show(for: cells[n - 1], ignoreInactive: true)
     }
 
-    private func show(for view: any ArcTooltipTarget) {
+    private func show(for view: any ArcTooltipTarget, ignoreInactive: Bool = false) {
         cancelPending()
-        guard let window = view.hostWindow, !view.text.isEmpty else { return }
+        guard let window = view.hostWindow,
+              ignoreInactive || WindowActivationPolicy.shouldPresentHoverOverlay(appActive: NSApp.isActive, hostWindowVisible: window.isVisible),
+              !view.text.isEmpty else { return }
         removePanel()
         let p = LittleTooltipPanel()
         let option = NSEvent.modifierFlags.contains(.option) ? view.optionText : nil
