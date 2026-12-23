@@ -2019,7 +2019,10 @@ public:
             // black). The body and the root come last whatever their place in that list: their colour
             // is the canvas behind everything, and a section stacked below the body's own box still
             // paints over it. A page with nothing there falls back to its theme-color, then its body.
-            "(function(send){function probe(){try{var c='';"
+            // Again once a scroll settles (a dark hero left behind, a header turned solid) and after a
+            // click (a web app's next page, its theme switch); only a new colour is sent, and a page
+            // left alone runs nothing.
+            "(function(send){var sent='',at=0,timer=0;function probe(always){try{var c='';"
             "try{var es=document.elementsFromPoint(Math.max(1,innerWidth/2),2);for(var k=0;k<es.length&&!c;k++){"
             "if(es[k]===document.body||es[k]===document.documentElement)continue;"
             "var t=getComputedStyle(es[k]);var bc=t.backgroundColor;"
@@ -2029,9 +2032,14 @@ public:
             "if(!c&&document.body){var b=getComputedStyle(document.body).backgroundColor;if(b&&b!=='rgba(0, 0, 0, 0)'&&b!=='transparent'){c=b;}}"
             "if(!c){var h=getComputedStyle(document.documentElement).backgroundColor;if(h&&h!=='rgba(0, 0, 0, 0)'&&h!=='transparent'){c=h;}}"
             "if(!c){c='rgb(255, 255, 255)';}"
-            "var d=document.createElement('div');d.style.color=c;document.body.appendChild(d);"
-            "var rgb=getComputedStyle(d).color;d.remove();send('theme:'+rgb);}catch(e){}}"
-            "probe();setTimeout(probe,1500);})");
+            // A meta's colour can be a name or a hex: the page's own parser reads it. A computed one is rgb already.
+            "if(c.indexOf('rgb')!==0){var d=document.createElement('div');d.style.color=c;document.body.appendChild(d);"
+            "c=getComputedStyle(d).color;d.remove();}"
+            "if(always||c!==sent){sent=c;send('theme:'+c);}}catch(e){}}"
+            "function settle(){var left=120-(Date.now()-at);if(left>0){timer=setTimeout(settle,left);}else{timer=0;probe();}}"
+            "addEventListener('scroll',function(){at=Date.now();if(!timer)timer=setTimeout(settle,120);},{passive:true,capture:true});"
+            "addEventListener('click',function(){setTimeout(probe,350);setTimeout(probe,1200);},{passive:true,capture:true});"
+            "probe(true);setTimeout(function(){probe(true);},1500);})");
         RunPageScript(frame, "bg", kBackgroundProbe);
     }
 

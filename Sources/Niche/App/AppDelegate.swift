@@ -1020,6 +1020,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 settingsController?.show(p)
                 return
             }
+            // barColor=<label>: the colour the open page's bar has taken, on a log line.
+            if let label = dict["barColor"] {
+                NicheLog.note("bar[\(label)] \(main.browsers.visibleTabID.flatMap { main.browsers.runtime(for: $0)?.themeColor.uppercased() } ?? "none")")
+                return
+            }
             // settingsSearch=<text>: the text typed in Settings' search field.
             if let text = dict["settingsSearch"] { showSettingsWindow(); settingsController?.search(text); return }
             // settingsFind=<words>: Settings at the first row a search for them finds.
