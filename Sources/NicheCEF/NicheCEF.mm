@@ -545,6 +545,48 @@ static void HideDownloadBubble(CefRefPtr<CefRequestContext> context) {
     }
 }
 
+/// Chromium pins an extension to its own toolbar when it is installed. Every page carries that
+/// toolbar, hidden (NicheChromeViewDelegate), and a hidden toolbar with a pinned button never
+/// settles: BrowserView lays it out empty, CEF (CefViewView::Layout) sizes it back to what it
+/// prefers, the button's container (views::AnimatingLayoutManager) animates between the two, and
+/// each step asks for another layout. That was the whole toolbar laid out on every display frame
+/// for as long as a page was on screen: 25-30 % of a core on the thread that takes clicks and
+/// scrolls (Dec 2026), with Chromium's bubbles re-anchored at each pass. Niche's pins are its own
+/// (ExtensionStore.pinned), so Chromium's list stays empty.
+static const char kChromiumPinnedExtensions[] = "extensions.pinned_extensions";
+
+static void UnpinChromiumToolbar(CefRefPtr<CefRequestContext> context) {
+    CefRefPtr<CefValue> pinned = context->GetPreference(kChromiumPinnedExtensions);
+    if (!pinned || pinned->GetType() != VTYPE_LIST || pinned->GetList()->GetSize() == 0) return;
+    CefRefPtr<CefValue> none = CefValue::Create();
+    none->SetList(CefListValue::Create());
+    CefString error;
+    if (!context->SetPreference(kChromiumPinnedExtensions, none, error)) {
+        NSLog(@"NicheCEF: %s: %s", kChromiumPinnedExtensions, error.ToString().c_str());
+    }
+}
+
+/// An install pins again: emptied once Chromium has finished telling its observers.
+class PinnedExtensionsObserver : public CefPreferenceObserver {
+public:
+    explicit PinnedExtensionsObserver(CefRefPtr<CefRequestContext> context) : context_(context) {}
+    void OnPreferenceChanged(const CefString& name) override {
+        CefRefPtr<CefRequestContext> context = context_;
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!g_quitting) UnpinChromiumToolbar(context); });
+    }
+private:
+    CefRefPtr<CefRequestContext> context_;
+    IMPLEMENT_REFCOUNTING(PinnedExtensionsObserver);
+};
+static std::vector<CefRefPtr<CefRegistration>> g_pinnedExtensionsObservers;
+
+static void KeepChromiumToolbarUnpinned(CefRefPtr<CefRequestContext> context) {
+    UnpinChromiumToolbar(context);
+    if (CefRefPtr<CefRegistration> r = context->AddPreferenceObserver(kChromiumPinnedExtensions, new PinnedExtensionsObserver(context))) {
+        g_pinnedExtensionsObservers.push_back(r);
+    }
+}
+
 /// Chromium's Safe Browsing stays off: nothing leaves the Mac. With Chrome's download checks on
 /// (safe-downloads.patch) it sent each checked download (its address, the pages before it, its
 /// hash and size) to sb-ssl.google.com, key or no key (seen in a net log, 22 Nov 2026). Dangerous
@@ -718,6 +760,7 @@ public:
         if (!path_) { g_incognitoReady = true; return; }
         ClearSilentNotificationBlocks(context);
         ObserveExtensionSettings(context);
+        KeepChromiumToolbarUnpinned(context);
         if (!g_readyProfiles) g_readyProfiles = [NSMutableSet set];
         [g_readyProfiles addObject:path_];
         NSArray<NicheBrowser*>* waiting = [g_waitingForProfile[path_] copy];
@@ -893,6 +936,7 @@ public:
         ApplyProfilePreferences(CefRequestContext::GetGlobalContext(), niche_blocker::DefaultProfile());
         ClearSilentNotificationBlocks(CefRequestContext::GetGlobalContext());
         ObserveExtensionSettings(CefRequestContext::GetGlobalContext());
+        KeepChromiumToolbarUnpinned(CefRequestContext::GetGlobalContext());
         ObserveSecureDNS();
         g_contextInitialized = true;
         NotifySecureDNS();
@@ -2074,6 +2118,11 @@ public:
     }
 
     // Display -------------------------------------------------------------
+
+    // window.moveTo and resizeTo, which sign-in pages call on the window they think is theirs.
+    // The shell places page windows: moved by the page, one left the window it belongs to, and
+    // Chromium's menus opened away from the page. Document Picture in Picture has its own window.
+    bool OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect& new_bounds) override { return !ownerless_; }
 
     void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override {
         if (!frame->IsMain()) return;
@@ -3722,6 +3771,7 @@ static void NicheForEachReadyContext(const std::string& profile, void (^apply)(C
     g_incognitoContext = nullptr;
     g_profileContexts.clear();
     g_extensionSettingsObservers.clear();
+    g_pinnedExtensionsObservers.clear();
     g_secureDNSObservers.clear();
     g_waitingForProfile = nil;
     CefShutdown();

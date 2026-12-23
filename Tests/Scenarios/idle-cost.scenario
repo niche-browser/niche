@@ -1,0 +1,17 @@
+# A window nobody touches costs next to nothing. Two things once kept Niche's main thread busy for as
+# long as it ran, on every frame the display drew: an extension Chromium had pinned to its own hidden
+# toolbar, whose layout never settled (a quarter of a core, and clicks that waited behind it), and the
+# closed privacy panel's live dot. Installing an extension pins it, so most people had the first.
+budget rss=800 stalls50=20
+arg --disable-backgrounding-occluded-windows
+extension ${FIXTURES}/Extension
+seed Chromium/Default/Preferences {"extensions": {"pinned_extensions": ["jeackjeedkojbpbfclolioidbpgjnnjg"]}}
+niche://open?url=${PAGE}
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 6
+idle 8 cpu=4
+# With the privacy panel open, its live dot breathes without Niche drawing it.
+niche://debug?privacyPanel=1
+expect-log Privacy panel opened
+wait 3
+idle 6 cpu=6

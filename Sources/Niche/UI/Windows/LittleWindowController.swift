@@ -322,8 +322,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if let w = b.hostWindow { attachHostWindow(w) }
     }
 
-    /// Chrome-style hosting: the page is a frameless Chrome window; attach it
-    /// as a child window over the page area and round its bottom corners.
+    /// Chrome-style hosting: the page comes in a frameless Chrome window. Its views move into this
+    /// window's page area, as a tab's move into its card (EmbeddedPages), so the page and the frame
+    /// around it are one window. Laid over it as a window of its own, the page could end up in front
+    /// of a browser window with the frame behind it: a page with no title bar and nothing to close.
     private func attachHostWindow(_ w: NSWindow) {
         guard let window, w.parent !== window else { return }
         // Borderless like MainWindowController's pages: a titled window gets macOS's
@@ -347,13 +349,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             cv.layer?.maskedCorners = cv.isFlipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
             cv.layer?.masksToBounds = true
         }
+        embedPage()
         // CEF hands the page window over at its own small frame: shown during a Peek's open it
         // flashed as a black block in the corner.
         // A Peek waiting on its tab shows it when it is back (unparkPeek).
-        if openingPeek || isParked { w.contentView?.isHidden = true }
-        w.ignoresMouseEvents = isParked
-        window.addChildWindow(w, ordered: .above)
-        ChromiumChildFocus.attach(w)
+        showPageWindow(!openingPeek && !isParked)
         // The moment Chromium changes the page window's style, not at the next layout: until then
         // the page showed macOS's round corners under the bar.
         hostStyle = w.observe(\.styleMask) { [weak self] _, _ in
@@ -362,18 +362,66 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
                 self.positionHostWindow(self.shell.convert(self.shell.page.frame, to: nil))
             }
         }
+        joinPageWindow()
+    }
+
+    /// Puts the page's Chrome window over the page area once this window is on screen. Ordered in
+    /// before it, the two raced for their place and this window could land behind a browser window.
+    private func joinPageWindow() {
+        guard let window, let host = browser?.hostWindow else { return }
+        guard window.isVisible else {
+            if host.isVisible { host.orderOut(nil) }
+            positionHostWindow(shell.convert(shell.page.frame, to: nil))
+            return
+        }
+        if host.parent !== window {
+            window.addChildWindow(host, ordered: .above)
+            ChromiumChildFocus.attach(host)
+        }
         positionHostWindow(shell.convert(shell.page.frame, to: nil))
-        w.orderFront(nil)
+        host.orderFront(nil)
         rejoinPage()
         // The command bar and the spaces popup stay above the page window.
         if commandPanel.parent === window { window.removeChildWindow(commandPanel); window.addChildWindow(commandPanel, ordered: .above) }
+    }
+
+    /// Moves the page's views into this window. A popup's reach its Chrome window after the window
+    /// is handed over, so this runs again as the page starts loading.
+    private func embedPage() {
+        guard EmbeddedPages.isEnabled, let host = browser?.hostWindow, !EmbeddedPages.isHost(host),
+              let views = EmbeddedPages.pageViews(of: host) else { return }
+        let hadKeys = host.isKeyWindow
+        EmbeddedPages.markHost(host)
+        for v in views { shell.page.addSubview(v) }
+        EmbeddedPages.place(shell.page.subviews, in: shell.page.bounds)
+        // Hidden until now for a Peek that is opening or parked: this window hides it from here on.
+        host.contentView?.isHidden = false
+        if hadKeys || window?.isKeyWindow == true { focusPage() }
+    }
+
+    /// Shows or hides a page still in its own window; an embedded one goes with this window. Hidden,
+    /// not transparent: Chromium sets its window's alpha back to 1 as it shows it.
+    private func showPageWindow(_ shown: Bool) {
+        guard let host = browser?.hostWindow, !EmbeddedPages.isHost(host) else { return }
+        host.contentView?.isHidden = !shown
+        host.ignoresMouseEvents = isParked
+        if shown { host.alphaValue = 1 }
+    }
+
+    /// Takes a page that is closing off this window.
+    private func detachPage(of b: NicheBrowser) {
+        guard let window, let host = b.hostWindow else { return }
+        if EmbeddedPages.isHost(host), let views = EmbeddedPages.pageViews(of: host) { for v in views { v.removeFromSuperview() } }
+        if host.parent === window { window.removeChildWindow(host) }
+        host.orderOut(nil)
     }
 
     /// Watches the page window's style mask (attachHostWindow).
     private var hostStyle: NSKeyValueObservation?
 
     private func positionHostWindow(_ rectInWindow: NSRect) {
-        guard let window, let w = browser?.hostWindow, w.parent === window, !rectInWindow.isEmpty else { return }
+        guard let window, let w = browser?.hostWindow, !rectInWindow.isEmpty else { return }
+        EmbeddedPages.place(shell.page.subviews, in: shell.page.bounds)
         let onScreen = window.convertToScreen(rectInWindow)
         if w.frame != onScreen { w.setFrame(onScreen, display: true) }
         // Chrome leaves its content view where the title bar ended (22 pt down), which
@@ -389,16 +437,39 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if let layer = w.contentView?.layer, layer.cornerRadius != shell.pageCornerRadius { layer.cornerRadius = shell.pageCornerRadius }
     }
 
+    /// niche://debug?littles: "framed" while the page is in this window and its Chrome window over
+    /// it, "adrift" when either is anywhere else (a page with no frame around it), "behind" when a
+    /// browser window covers this one.
+    var pageReadout: String {
+        guard let window, let host = browser?.hostWindow else { return "no page \(currentURL)" }
+        let area = window.convertToScreen(shell.convert(shell.page.frame, to: nil))
+        var adrift: [String] = []
+        if EmbeddedPages.pageViews(of: host)?.allSatisfy({ $0.window === window }) != true { adrift.append("view") }
+        if host.parent !== window { adrift.append("window") }
+        if !(host.frame.insetBy(dx: -1, dy: -1).contains(area) && area.insetBy(dx: -1, dy: -1).contains(host.frame)) {
+            adrift.append("place \(host.frame) for \(area)")
+        }
+        let front = app.windowsFrontToBack.first { w in w === window || app.mainWindows.contains { $0.window === w } }
+        return "\(!adrift.isEmpty ? "adrift (\(adrift.joined(separator: ", ")))" : front === window ? "framed" : "behind") \(currentURL)"
+    }
+
     private func focusPage() {
-        guard let b = browser else { return }
-        if let w = b.hostWindow, w.parent === window { w.makeKey() }
+        guard let window, let b = browser else { return }
+        if let w = b.hostWindow, EmbeddedPages.isHost(w), let view = EmbeddedPages.pageViews(of: w)?.last {
+            // Never from the command bar, which has the keys while it is open.
+            guard !commandBar.isOpen else { return }
+            window.makeKey()
+            if let render = EmbeddedPages.renderView(in: view) { window.makeFirstResponder(render) }
+        } else if let w = b.hostWindow, w.parent === window {
+            w.makeKey()
+        }
         b.setFocused(true)
     }
 
     /// Shows the window without making it key (a link opened in the background).
     func orderFrontInBackground() {
         window?.orderFront(nil)
-        rejoinPage()
+        joinPageWindow()
     }
 
     /// The page window is an ordinary window, which can't join another app's full-screen
@@ -441,21 +512,18 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         var start = NSRect(x: mouse.x - 24, y: mouse.y - 15, width: 48, height: 30)
         start.origin.x = min(max(final.minX, start.minX), final.maxX - start.width)
         start.origin.y = min(max(final.minY, start.minY), final.maxY - start.height)
-        // Content stays laid out at the full size (Arc clips it); a Chrome page
-        // window would stick out of the growing frame, so it waits until the end.
+        // Content stays laid out at the full size (Arc clips it). The page's Chrome window would
+        // stick out of the growing frame, so it joins at the end.
         shell.frozenSize = final.size
-        let host = browser?.hostWindow
-        if let host, host.parent === window { host.alphaValue = 0 }   // orderOut would detach the child
         window.setFrame(start, display: false)
         window.makeKeyAndOrderFront(nil)
-        rejoinPage()
         NSApp.activate(ignoringOtherApps: true)
         // NSWindow frame animation (animationResizeTime is overridden to 120 ms).
         window.setFrame(final, display: true, animate: true)
         shell.frozenSize = nil
         shell.needsLayout = true
         shell.layoutSubtreeIfNeeded()
-        if let host, host.parent === window { host.alphaValue = 1 }
+        joinPageWindow()
         // A popup host has no URL until Chromium navigates it, but it is a page
         // all the same: the command bar would cover a sign-in popup.
         if hasPage || isPopupHost { focusPage() } else { openCommandBar() }
@@ -505,8 +573,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         openingPeek = true
-        // Hidden, not transparent: Chromium sets its page window's alpha back to 1 as it shows it.
-        if let host = browser?.hostWindow, host.parent === window { host.contentView?.isHidden = true }
+        joinPageWindow()
+        showPageWindow(false)
         if hasPage || isPopupHost { focusPage() } else { openCommandBar() }
         // The card waits, invisible at its place, for the link it grows out of (at most
         // PeekSource.wait); a close meanwhile ends it unseen (closePeekAnimated).
@@ -537,7 +605,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             guard let self, let window = self.window, !self.closingPeek else { return }
             self.openingPeek = false
             window.alphaValue = 1
-            if let host = self.browser?.hostWindow, host.parent === window { host.contentView?.isHidden = false }
+            self.showPageWindow(true)
             self.controls?.alphaValue = 1
             // The real card is on screen a frame later; the picture goes after it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -565,15 +633,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         // The card and its page window stay ordered in, invisible and letting clicks through to the
         // tab under them: ordered out and back, Chromium scrolled the page to the top, and the
-        // reporter comes back for the next link where they left it. The page hidden, not
-        // transparent: Chromium sets its window's alpha back.
+        // reporter comes back for the next link where they left it.
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         (window as? LittleWindow)?.isParked = true
-        if let host = browser?.hostWindow, host.parent === window {
-            host.contentView?.isHidden = true
-            host.ignoresMouseEvents = true
-        }
+        showPageWindow(false)
         parent.parkPeekVeil(for: peekID)
         // The keyboard goes back to the window (also in the background, where actions follow the key window).
         if let pw = parent.window { if NSApp.isActive { pw.makeKeyAndOrderFront(nil) } else { pw.makeKey() } }
@@ -588,11 +652,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         window.alphaValue = 1
         window.ignoresMouseEvents = false
         (window as? LittleWindow)?.isParked = false
-        if let host = browser?.hostWindow, host.parent === window {
-            host.contentView?.isHidden = false
-            host.alphaValue = 1
-            host.ignoresMouseEvents = false
-        }
+        showPageWindow(true)
         controls?.alphaValue = 1
         // The click catcher under the card, the buttons over it, all above the window's other children.
         window.parent?.removeChildWindow(window)
@@ -1065,7 +1125,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         closingRetainers[ObjectIdentifier(old)] = retainer
         old.delegate = retainer
-        if let w = old.hostWindow, w.parent === window { window?.removeChildWindow(w); w.orderOut(nil) }
+        detachPage(of: old)
         old.containerView.removeFromSuperview()
         let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url, delegate: self, incognito: false,
                                         profilePath: store.profilePath(profile: state.profileID))
@@ -1185,7 +1245,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         archivePage()
         if let b = browser {
             b.containerView.isHidden = true
-            if let w = b.hostWindow, w.parent === sender { sender.removeChildWindow(w); w.orderOut(nil) }
+            detachPage(of: b)
             b.close()  // -browserDidClose: drops the controller
         }
         return true
@@ -1272,6 +1332,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         state.canGoBack = canGoBack
         state.canGoForward = canGoForward
         if !loading { state.progress = 0 }
+        embedPage()
         syncSlowResponse(browser)
     }
 
@@ -1556,7 +1617,7 @@ final class LittleShellView: NSView {
         let inset = fullscreen || isPeek ? 0 : LittleMetrics.edgeInset
         page.frame = NSRect(x: inset, y: b.minY + inset, width: max(0, b.width - 2 * inset), height: max(0, b.height - barH - inset))
         page.layer?.cornerRadius = pageCornerRadius
-        for sub in page.subviews where sub.frame != page.bounds { sub.frame = page.bounds }
+        EmbeddedPages.place(page.subviews, in: page.bounds)
         onPageFrame?(convert(page.frame, to: nil))
     }
 

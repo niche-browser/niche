@@ -24,6 +24,9 @@
 #   repeat <n> <niche://…${i}…>   the command n times, ${i} = 1…n
 #   budget rss=<MB> maxstall=<ms> stalls50=<n> launchstall=<ms> perfcpu=<% of a core>
 #     (stalls count from the first command; start-up has its own launchstall budget)
+#   idle <s> cpu=<% of a core>  leave the app alone that long and check what Niche's own process
+#                               costs meanwhile (a budget): nothing on screen moves, so an animation
+#                               or layout that never ends shows here and nowhere else
 #   helpers baseline | helpers settle [slack]
 #   relaunch                    niche://debug?relaunch=1, then follow the new process
 #   upgrade                     quit the previous release (NICHE_PREVIOUS_APP, which the run starts
@@ -103,7 +106,7 @@ app_env=(env)
 # pack built for this run. A scenario's own `env NICHE_SHIELDS_SOURCE=…` line comes later and wins.
 python3 -I "$ROOT/scripts/shields-fixture-pack.py" "$DATA/shields-source"
 app_env+=(NICHE_SHIELDS_SOURCE="file://$DATA/shields-source/" NICHE_SHIELDS_UNSIGNED=1)
-while read -r _ seed json; do echo "$json" > "$DATA/$seed"; done < <(grep '^seed ' "$FILE")
+while read -r _ seed json; do mkdir -p "$(dirname "$DATA/$seed")"; echo "$json" > "$DATA/$seed"; done < <(grep '^seed ' "$FILE")
 while read -r _ kv; do app_env+=("$kv"); done < <(grep '^env ' "$FILE")
 if grep -q '^home$' "$FILE"; then
   mkdir -p "$DATA/home/Downloads"
@@ -235,6 +238,12 @@ while IFS= read -r raw || [ -n "$raw" ]; do
   case "$1" in
     niche://*) send "$line"; sleep "$PACE" ;;
     wait) sleep "$2" ;;
+    idle)
+      cpu() { ps -o time= -p "$PID" | awk -F: '{ t = 0; for (i = 1; i <= NF; i++) t = t * 60 + $i; print t }'; }
+      from=$(cpu); sleep "$2"; to=$(cpu)
+      used=$(awk -v a="$from" -v b="$to" -v s="$2" 'BEGIN { printf "%.1f", (b - a) * 100 / s }')
+      echo "  idle: $used % of a core over $2 s (budget ${3#cpu=} %)"
+      awk -v u="$used" -v b="${3#cpu=}" 'BEGIN { exit !(u > b) }' && budget_problem "Niche uses $used % of a core with nothing happening, budget ${3#cpu=} %" ;;
     pace) PACE="$2" ;;
     repeat)
       n="$2"; shift 2; tmpl="$*"

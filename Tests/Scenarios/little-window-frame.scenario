@@ -1,0 +1,45 @@
+# A page stays inside its Little Window. Sign-in pages call moveTo and resizeTo on the window they
+# think is theirs: the page window left the Little Window, a page with no frame, no traffic lights
+# and no way to close it. Close Window closes the Little Window also under a page's alert, where it
+# closed the browser window behind it.
+budget rss=900 stalls50=40
+pace 0.5
+
+niche://open?little=1&url=${PAGE}?n=signin
+
+wait 2
+niche://debug?littles=open
+expect-log Niche littles open: framed \S+n=signin$
+
+niche://debug?target=little&cdp=Runtime.evaluate&params={"expression":"resizeTo(420, 360); moveTo(60, 60); 'moved=' + 1","userGesture":true}
+expect-log "value":"moved=1"
+wait 1
+niche://debug?littles=moved
+expect-log Niche littles moved: framed \S+n=signin$
+
+# A popup the page opens gets a Little Window of its own, and may not leave it either.
+niche://debug?target=little&cdp=Runtime.evaluate&params={"expression":"window.w = window.open('${PAGE}?n=popup', 'x', 'width=500,height=600'); 'popup=' + !!w","userGesture":true}
+expect-log "value":"popup=true"
+wait 2
+niche://debug?littles=popup
+expect-log Niche littles popup: framed \S+n=signin, framed \S+n=popup$
+niche://debug?target=little&cdp=Runtime.evaluate&params={"expression":"moveBy(-300, 200); resizeBy(-200, -200); 'popupmoved=' + 1","userGesture":true}
+wait 1
+niche://debug?littles=popupmoved
+expect-log Niche littles popupmoved: framed \S+n=signin, framed \S+n=popup$
+
+# Under an alert, Close Window is still this window's.
+niche://debug?target=little&cdp=Runtime.evaluate&params={"expression":"setTimeout(() => alert('Signed in'), 50); 'alert=' + 1","userGesture":true}
+expect-log "value":"alert=1"
+wait 1.5
+niche://action/closeWindow
+wait 1.5
+niche://debug?littles=alert
+expect-log Niche littles alert: framed \S+n=signin$
+niche://action/closeWindow
+wait 1.5
+niche://debug?littles=closed
+expect-log Niche littles closed: none$
+# The browser window is still there.
+niche://debug?sidebarShown=after
+expect-log sidebar shown after: visible=1
