@@ -393,13 +393,14 @@ PY
 
 # Crash reports written for any of this run's processes (ReportCrash needs a moment).
 sleep 3
-for f in $(find "$HOME/Library/Logs/DiagnosticReports" -name '*.ips' -newer "$STARTED" 2>/dev/null); do
+while IFS= read -r -d '' f; do
   for p in "${PIDS[@]}"; do
     if grep -Eq "\"(pid|parentPid)\" *: *$p[^0-9]" "$f"; then
       problem "crash report $(basename "$f")"; cp "$f" "$OUT/"; break
     fi
   done
-done
+# Another app's report can have spaces in its name.
+done < <(find "$HOME/Library/Logs/DiagnosticReports" -name '*.ips' -newer "$STARTED" -print0 2>/dev/null)
 
 result="passed"; [ ${#PROBLEMS[@]} -eq 0 ] || result="FAILED"
 echo "$NAME: $result"

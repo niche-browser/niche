@@ -30,5 +30,7 @@ Out of scope: bugs in Chromium itself, which belong with the
 If Niche ships a Chromium version with a known, fixed vulnerability for longer than a few
 days, that is worth an ordinary issue.
 
-Known gap: without a Google API key at build time (docs/release.md, Safe Browsing), Niche has
-no Safe Browsing, so there are no warnings for known phishing or malware pages.
+Known gap: Google Safe Browsing is off on purpose, because it sends addresses and file hashes to
+Google (docs/release.md, Safe Browsing). Shields' "Dangerous sites" lists, Chromium's local
+download checks and macOS's own checks stand in for it, but there is no full-page warning for a
+known phishing or malware page.

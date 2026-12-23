@@ -1,5 +1,8 @@
 # Arc reverse-engineering findings (for Niche)
 
+Reference notes behind some of Niche's measured numbers and its Arc importer. Not a spec: Niche's
+design is in [design.md](design.md).
+
 Target: /Applications/Arc.app, version 1.168.0 (build 88413), bundle id company.thebrowser.Browser, min macOS 13.
 Method: REA CLI (rea-agents 6.4.0) `decode-interface-builder`, `inspect-asset-catalog`; `strings` on the arm64 slice;
 Arc's own JSON stores in ~/Library/Application Support/Arc; `defaults read company.thebrowser.Browser`.

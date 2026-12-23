@@ -1,5 +1,9 @@
 # Arc parity sweep (Arc 1.172.1, 7 Nov 2026)
 
+> **A record, not a plan.** The sweep is finished. Niche is designed on its own terms
+> ([design.md](design.md)); this page is kept because it says where measured sizes and timings came
+> from and which differences were chosen. Names of settings below are the ones of that time.
+
 A full pass over Arc's menu bar, Settings window, Shortcuts list, right-click menus and Library,
 compared item by item with Niche on main (8dbd6d1). Arc was an offline copy on a fake home
 (docs/arc-reverse-engineering.md, "One space"), read through Accessibility and window captures.
@@ -253,6 +257,3 @@ in this sweep (Essential Shortcuts window, Library pages).
   blocking, tracking-code removal and Global Privacy Control, on by default, and the privacy
   panel with its shield in the address field (docs/privacy.md). The shield is not one of Arc's
   URL-field accessories and shows only when a page has something blocked.
-
-## Left for later, and why
-

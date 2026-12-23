@@ -168,13 +168,12 @@ updates to about once a day.
 
 ## Updates
 
-Niche updates itself the way Arc does, with [Sparkle 2](https://sparkle-project.org)
+Niche updates itself with [Sparkle 2](https://sparkle-project.org)
 (`scripts/fetch-sparkle.sh` puts a pinned, checksummed release in `vendor/sparkle`). Every
 8 hours it reads `releases/latest/download/appcast.xml`, downloads a newer `Niche.zip` in
 the background, installs it when Niche quits, or restarts into it by itself once the user
-is away. Niche menu ▸ Check for Updates… and Settings ▸ Advanced ▸ "Automatically update Niche"
-are the controls. Details and Arc's original are in `docs/arc-reverse-engineering.md`
-("Software updates").
+is away. Niche menu ▸ Check for Updates… and Settings ▸ General ▸ "Update Niche automatically"
+are the controls.
 
 - **Signing key.** Updates are accepted only when `Niche.zip` carries an EdDSA signature
   matching `SUPublicEDKey` in `resources/Info.plist`. The private key is in the login
