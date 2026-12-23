@@ -465,6 +465,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 self?.app.perform(id)
             }
         }
+        commandBar.opensBeside = true
         commandBar.onCommit = { [weak self] s, typed, mode in self?.handleCommit(s, typed: typed, mode: mode) }
         commandBar.onOpenInBackground = { [weak self] s, typed in self?.openInBackground(s, typed: typed) ?? false }
         commandBar.onOpenInSplit = { [weak self] s, typed in self?.openInSplit(s, typed: typed) ?? false }
@@ -3687,7 +3688,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let arriving = !commandPanel.isVisible || commandPanelLeaving
         commandPanelLeaving = false
         commandPanel.ignoresMouseEvents = false
-        commandPanel.makeKeyAndOrderFront(nil)
+        // A panel that doesn't activate takes the keyboard from the app in front: a background test
+        // copy must leave the user's typing alone.
+        if HitchMonitor.background, !NSApp.isActive { commandPanel.orderFront(nil) } else { commandPanel.makeKeyAndOrderFront(nil) }
         if arriving { arriveCommandPanel() }
         observeCommandBar()
     }
@@ -3880,6 +3883,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if let t = selectedTabID { store.moveTabAndFollow(t, toSpace: id, window: windowID) }
         case .moveToFolder(let id):
             if let t = selectedTabID { store.moveItem(t, to: id, index: nil) }
+        case .answer(let number):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(number, forType: .string)
+            showToast("Copied \(s.title)")
+        case .setting(let entry):
+            app.showSettings(entry)
         }
     }
 

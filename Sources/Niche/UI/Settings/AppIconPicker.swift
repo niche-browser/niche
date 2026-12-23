@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// General ▸ App Icon: the bundled icon, the alternates and the user's own image, a row of
-/// tiles in Niche's card idiom.
+/// Appearance ▸ App icon: the bundled icon, the alternates and the user's own image, a row of
+/// tiles in Niche's card idiom. The Custom tile takes a dropped image, and its menu changes it.
 struct AppIconSection: View {
     private let icons = AppIconManager.shared
     @State private var error: String?
@@ -13,7 +13,7 @@ struct AppIconSection: View {
     }
 
     @ViewBuilder private var content: some View {
-        SettingsHeader("App icon")
+        SettingsHeader("App icon").settingsAnchor("App icon")
         SettingsCard {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(AppIconManager.presets) { option in
@@ -23,6 +23,11 @@ struct AppIconSection: View {
                 AppIconTile(name: "Custom", image: icons.customImage, selected: icons.selectedID == AppIconManager.customID) {
                     if icons.customImage == nil { chooseImage() } else { icons.select(AppIconManager.customID) }
                 }
+                .help("Choose an image, or drop one here")
+                .contextMenu {
+                    Button("Choose Image…") { chooseImage() }
+                    if icons.customImage != nil { Button("Remove") { icons.removeCustom(); error = nil } }
+                }
                 .dropDestination(for: URL.self) { urls, _ in
                     guard let url = urls.first else { return false }
                     use(url)
@@ -31,17 +36,7 @@ struct AppIconSection: View {
             }
             .padding(.horizontal, Design.Space.rowInset)
             .padding(.vertical, Design.Space.l)
-            SettingsCardDivider()
-            SettingsCardRow {
-                SettingsLabel(title: "Your own icon")
-            } trailing: {
-                if icons.customImage != nil {
-                    Button("Remove") { icons.removeCustom(); error = nil }
-                }
-                Button("Choose Image…") { chooseImage() }
-            }
         }
-        SettingsFootnote("Drop any image on Custom. It’s fitted to the Dock’s rounded tile.")
         if let error { SettingsFootnote(error).foregroundStyle(Design.danger) }
     }
 

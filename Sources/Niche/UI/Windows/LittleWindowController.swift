@@ -892,6 +892,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             promote(to: id)
         case .moveToFolder:
             break
+        case .answer(let number):
+            copy(number)
+            showToast("Copied \(s.title)")
+        case .setting(let entry):
+            app.showSettings(entry)
         }
     }
 

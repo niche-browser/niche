@@ -1020,6 +1020,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 settingsController?.show(p)
                 return
             }
+            // settingsSearch=<text>: the text typed in Settings' search field.
+            if let text = dict["settingsSearch"] { showSettingsWindow(); settingsController?.search(text); return }
+            // settingsFind=<words>: Settings at the first row a search for them finds.
+            if let words = dict["settingsFind"], let entry = SettingsIndex.search(words).first { showSettings(entry); return }
             // Scenario hooks (scripts/scenario.sh): what a journey needs without a pointer.
             if dict["checkStore"] != nil { logSidebarProblems(); return }
             // releaseFrames: hidden tabs' page windows release Chromium's evicted frames now (#195).
@@ -1947,6 +1951,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsController?.show(pane)
     }
 
+    /// Settings, opened at a row (its search, the command bar).
+    func showSettings(_ entry: SettingsIndex.Entry) {
+        showSettingsWindow()
+        settingsController?.reveal(entry)
+    }
+
     func showSettingsWindow() {
         if settingsController == nil {
             let actions = SettingsActions(
@@ -1994,7 +2004,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         leaveMenuBarForWindow()
         settingsController?.didShow()
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        // A background test copy leaves the keyboard with the app in front.
+        if HitchMonitor.background { settingsWindow?.orderFront(nil) } else { settingsWindow?.makeKeyAndOrderFront(nil) }
     }
 
     // MARK: Menus (Arc's layout)

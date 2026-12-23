@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// How tabs, spaces and links behave: four card groups of switches and choices.
+/// How tabs, spaces, links and peeks behave, and what happens to tabs left alone.
 struct TabsPane: View {
     @Environment(SidebarStore.self) private var store
 
@@ -22,11 +22,11 @@ struct TabsPane: View {
             SettingsSection(title: "Spaces") {
                 // #154: one set of Favorites per profile.
                 SettingsToggleRow(title: "Share Favorites across a profile’s spaces",
-                                  detail: "Turning it on combines their Favorites; off gives each space its own copy.",
+                                  detail: "Turning it on combines their Favorites.",
                                   isOn: Binding(get: { store.settings.sharedFavorites }, set: { store.setFavoritesShared($0) }))
             }
             SettingsSection(title: "Links") {
-                SettingsToggleRow(title: "Links from other apps open in a Little Window", isOn: $store.settings.openExternalLinksInLittleWindow)
+                SettingsToggleRow(title: "Open links from other apps in a Little Window", isOn: $store.settings.openExternalLinksInLittleWindow)
                 SettingsCardDivider()
                 // #195: New Little Window's shortcut from any app.
                 SettingsToggleRow(title: "\(littleWindowKey) opens a Little Window from any app", isOn: $store.settings.littleWindowShortcutEverywhere)
@@ -35,40 +35,39 @@ struct TabsPane: View {
                     ForEach(LittleWindowArchive.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 SettingsCardDivider()
-                SettingsToggleRow(title: "Peek links to other sites", isOn: $store.settings.peekLinksToOtherSites)
-                SettingsCardDivider()
-                SettingsToggleRow(title: "Peek in every tab", detail: "Not only Favorites and pinned tabs.", isOn: $store.settings.peekInEveryTab)
-                    .disabled(!store.settings.peekLinksToOtherSites)
-                SettingsCardDivider()
-                SettingsToggleRow(title: "Peek links clicked with Shift held", isOn: $store.settings.peekOnShiftClick)
-                SettingsCardDivider()
                 // GitHub #183: the page stays in front.
                 SettingsToggleRow(title: "Open new tabs in the background",
-                                  detail: "The page you’re reading stays in front. ⇧⌘-click still switches.",
+                                  detail: "⇧⌘-click still switches to the tab.",
                                   isOn: $store.settings.openLinksInBackground)
                 SettingsCardDivider()
                 SettingsCardRow {
-                    SettingsLabel(title: "Air Traffic Control", detail: "Choose which space links from other apps open in.")
+                    SettingsLabel(title: "Air Traffic Control", detail: "Which space links from other apps open in")
                 } trailing: {
                     if !routesSummary.isEmpty { Text(routesSummary).font(Design.Font.detail).foregroundStyle(.secondary) }
                     Button("Edit Routes…") { showsAirTrafficControl = true }
                 }
             }
-            SettingsSection(title: "Tab cleanup", footnote: tabSleepNote) {
-                SettingsToggleRow(title: "Archive tabs you haven’t used", isOn: $store.settings.autoArchiveEnabled)
+            SettingsSection(title: "Peek") {
+                SettingsToggleRow(title: "Peek at links to other sites", detail: "From Favorites and pinned tabs", isOn: $store.settings.peekLinksToOtherSites)
                 SettingsCardDivider()
-                SettingsPickerRow(title: "Archive after", selection: $store.settings.autoArchive) {
-                    ForEach(AutoArchiveThreshold.allCases) { Text($0.label).tag($0) }
+                SettingsToggleRow(title: "Peek from every tab", isOn: $store.settings.peekInEveryTab)
+                    .disabled(!store.settings.peekLinksToOtherSites)
+                SettingsCardDivider()
+                SettingsToggleRow(title: "Peek at links clicked with Shift held", isOn: $store.settings.peekOnShiftClick)
+            }
+            SettingsSection(title: "Unused tabs", footnote: tabSleepNote) {
+                SettingsPickerRow(title: "Archive unused tabs", selection: archiveAfter) {
+                    Text("Never").tag(AutoArchiveThreshold?.none)
+                    Divider()
+                    ForEach(AutoArchiveThreshold.allCases) { Text($0.label).tag(Optional($0)) }
                 }
-                .disabled(!store.settings.autoArchiveEnabled)
                 SettingsCardDivider()
                 // Tab sleeping (GitHub #153).
-                SettingsToggleRow(title: "Put idle tabs to sleep", isOn: $store.settings.tabSleepTimerEnabled)
-                SettingsCardDivider()
-                SettingsPickerRow(title: "Sleep after", selection: $store.settings.tabSleepAfter) {
-                    ForEach(TabSleepThreshold.allCases) { Text($0.label).tag($0) }
+                SettingsPickerRow(title: "Put idle tabs to sleep", selection: sleepAfter) {
+                    Text("Never").tag(TabSleepThreshold?.none)
+                    Divider()
+                    ForEach(TabSleepThreshold.allCases) { Text($0.label).tag(Optional($0)) }
                 }
-                .disabled(!store.settings.tabSleepTimerEnabled)
                 SettingsCardDivider()
                 SettingsToggleRow(title: "Sleep tabs when the Mac is low on memory", isOn: $store.settings.tabSleepOnMemoryPressure)
             }
@@ -79,6 +78,21 @@ struct TabsPane: View {
     }
 
     @State private var showsAirTrafficControl = false
+
+    /// One menu for the switch and the time: nil is off, and the time last chosen is kept.
+    private var archiveAfter: Binding<AutoArchiveThreshold?> {
+        Binding(get: { store.settings.autoArchiveEnabled ? store.settings.autoArchive : nil }, set: { new in
+            store.settings.autoArchiveEnabled = new != nil
+            if let new { store.settings.autoArchive = new }
+        })
+    }
+
+    private var sleepAfter: Binding<TabSleepThreshold?> {
+        Binding(get: { store.settings.tabSleepTimerEnabled ? store.settings.tabSleepAfter : nil }, set: { new in
+            store.settings.tabSleepTimerEnabled = new != nil
+            if let new { store.settings.tabSleepAfter = new }
+        })
+    }
 
     /// Says what a forced-out tab costs, and which tabs stay, before the user finds out.
     private var tabSleepNote: String {

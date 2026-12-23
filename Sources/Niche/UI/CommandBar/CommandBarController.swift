@@ -11,6 +11,8 @@ final class CommandBarController {
     var mode: CommandBarMode = .newTab
     /// The bar is open over the empty pane Add Split View made: an open tab's row fills that pane.
     var fillsSplitPane = false
+    /// ⌘Return and ⌥Return have somewhere to open a row (not in a Little Window).
+    var opensBeside = false
     var query = ""
     var result = SuggestionResult()
     var selectedIndex = 0
@@ -144,7 +146,7 @@ final class CommandBarController {
     private func fillText(for s: Suggestion) -> String {
         if s.id == "typed" { return query }
         switch s.kind {
-        case .search, .command, .switchSpace, .moveToSpace, .moveToFolder:
+        case .search, .command, .switchSpace, .moveToSpace, .moveToFolder, .answer, .setting:
             return s.title
         case .switchToTab, .archived, .history, .navigate, .topDomain:
             guard let url = s.url else { return s.title }
@@ -231,6 +233,30 @@ final class CommandBarController {
     func commit(_ suggestion: Suggestion) {
         close()
         onCommit(suggestion, query, mode)
+    }
+
+    /// What the footer says the keys do for the selected row.
+    var keyHints: [(key: String, does: String)] {
+        var out: [(String, String)] = []
+        if result.items.indices.contains(selectedIndex) {
+            let s = result.items[selectedIndex]
+            let (does, page): (String, Bool) = switch s.kind {
+            case .switchToTab: (fillsSplitPane ? "Open in Split" : "Switch to Tab", true)
+            case .archived: ("Restore", true)
+            case .history, .navigate, .topDomain: ("Open", true)
+            case .search: ("Search", true)
+            case .command: ("Run", false)
+            case .switchSpace: ("Switch Space", false)
+            case .moveToSpace, .moveToFolder: ("Move Tab", false)
+            case .answer: ("Copy", false)
+            case .setting: ("Open Settings", false)
+            }
+            out.append(("↩", does))
+            if page, opensBeside { out += [("⌘↩", "In Background"), ("⌥↩", "In Split View")] }
+        }
+        if scope == nil, result.scope == .actions { out.append(("⇥", "Actions")) }
+        out.append(("esc", scope == nil ? "Close" : "Back"))
+        return out
     }
 
     func close() {

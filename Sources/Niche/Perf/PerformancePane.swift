@@ -44,8 +44,7 @@ struct PerformancePane: View {
     @ViewBuilder private func overview(_ recording: Binding<Bool>) -> some View {
         SettingsCard {
             SettingsCardRow {
-                SettingsIconLabel(title: "Record performance", symbol: "gauge.with.dots.needle.67percent",
-                                  color: Color(nsColor: .systemBlue))
+                SettingsLabel(title: "Record performance")
             } trailing: {
                 SettingsSwitch(title: "Record performance", isOn: recording)
             }

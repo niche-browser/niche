@@ -9,10 +9,6 @@ enum SettingsMetrics {
     static let toolbarHeight: CGFloat = 76
     /// The column the title and cards share, centred in wide windows.
     static let contentWidth: CGFloat = 640
-    /// The tinted symbol plate in front of a row's label.
-    static let glyphPlate: CGFloat = 26
-    /// Where a divider starts under a row that leads with a symbol plate: at its text.
-    static let glyphDividerInset = Design.Space.rowInset + glyphPlate + Design.Space.l
     /// Text inset inside a field or a list row.
     static let fieldInset: CGFloat = 10
     /// The ring round a field while it has the keyboard.
@@ -53,7 +49,31 @@ struct SettingsCardRow<Leading: View, Trailing: View>: View {
         .padding(.horizontal, Design.Space.rowInset)
         .padding(.vertical, Design.Space.m)
         .frame(minHeight: Design.Space.rowHeight)
+        .backgroundPreferenceValue(SettingsRowTitle.self) { SettingsRowGlow(title: $0) }
     }
+}
+
+/// The title a row's label carries up to the row.
+private struct SettingsRowTitle: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) { value = value ?? nextValue() }
+}
+
+/// The wash over a row a search led to: it lights and fades, so the eye lands on the row.
+private struct SettingsRowGlow: View {
+    let title: String?
+    @Environment(SettingsNavigation.self) private var nav: SettingsNavigation?
+
+    var body: some View {
+        let lit = title != nil && nav?.lit == title
+        Rectangle().fill(Design.accentWash).opacity(lit ? 1 : 0)
+            .animation(.easeOut(duration: Design.Motion.duration(lit ? Design.Motion.fast : Design.Motion.slow)), value: lit)
+    }
+}
+
+extension View {
+    /// Where a search for `title` scrolls to. Every `SettingsLabel` is one already.
+    func settingsAnchor(_ title: String) -> some View { id(title).preference(key: SettingsRowTitle.self, value: title) }
 }
 
 /// A row's title with an optional line of detail under it.
@@ -69,21 +89,7 @@ struct SettingsLabel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-}
-
-/// A row's label with a tinted symbol plate in front of it.
-struct SettingsIconLabel: View {
-    let title: String
-    var detail: String?
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: Design.Space.l) {
-            SettingsGlyph(symbol: symbol, color: color)
-            SettingsLabel(title: title, detail: detail)
-        }
+        .settingsAnchor(title)
     }
 }
 
@@ -190,7 +196,7 @@ struct SettingsCardDivider: View {
     }
 }
 
-/// The title over a card ("Content blocking", "Data"), aligned with the rows' text.
+/// The title over a card ("Tracking", "Data"), aligned with the rows' text.
 struct SettingsHeader: View {
     let text: String
     init(_ text: String) { self.text = text }
@@ -216,34 +222,33 @@ struct SettingsFootnote: View {
     }
 }
 
-/// A white symbol on a small tinted plate in front of a row, as System Settings does.
-/// Decoration: the row's text names it, so VoiceOver skips it.
-struct SettingsGlyph: View {
-    let symbol: String
-    let color: Color
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: Design.Icon.regular, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: SettingsMetrics.glyphPlate, height: SettingsMetrics.glyphPlate)
-            .background(RoundedRectangle(cornerRadius: Design.Radius.inset, style: .continuous).fill(color.gradient))
-            .accessibilityHidden(true)
-    }
-}
-
 /// A pane's scrolling body: headers, cards and footnotes in one centred column.
 struct SettingsCardPane<Content: View>: View {
     @ViewBuilder let content: Content
+    @Environment(SettingsNavigation.self) private var nav: SettingsNavigation?
+
     var body: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) { content }
-                .frame(maxWidth: SettingsMetrics.contentWidth, alignment: .leading)
-                .padding(.horizontal, Design.Space.pane)
-                .padding(.top, Design.Space.xs)
-                .padding(.bottom, Design.Space.pane)
-                .frame(maxWidth: .infinity)
+        // The column is placed by the pane's whole width: a scroll bar that takes room (a mouse is
+        // attached) lies in its margin, so the cards don't move from pane to pane.
+        GeometryReader { pane in
+            let column = max(0, min(SettingsMetrics.contentWidth, pane.size.width - 2 * Design.Space.pane))
+            ScrollViewReader { scroll in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) { content }
+                        .frame(width: column)
+                        .padding(.leading, (pane.size.width - column) / 2)
+                        .padding(.top, Design.Space.xs)
+                        .padding(.bottom, Design.Space.pane)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.automatic)
+                // A search result: the row comes to the middle, whether the pane was open or not.
+                .onChange(of: nav?.lit, initial: true) { _, title in
+                    guard let title else { return }
+                    DispatchQueue.main.async { scroll.scrollTo(title, anchor: .center) }
+                }
+            }
         }
-        .scrollIndicators(.automatic)
     }
 }
 
@@ -255,7 +260,7 @@ struct SettingsSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsHeader(title)
+            SettingsHeader(title).id(title)
             SettingsCard { content }
             if let footnote, !footnote.isEmpty { SettingsFootnote(footnote) }
         }

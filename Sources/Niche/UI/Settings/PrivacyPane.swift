@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Content blocking, connections (HTTPS-only and secure DNS) and the profile's browsing data.
+/// The protection level and the switches it sets, connections (HTTPS-only and secure DNS) and the
+/// profile's data. A row explains itself only where its title leaves a question.
 /// Each profile has its own Shields and privacy panel choices (22 Nov 2026: one set for every
 /// profile, so what one was set to showed, and applied, in every other). The pane shows one
 /// profile's, the current space's to begin with; Secure DNS is the whole app's.
@@ -24,10 +25,11 @@ struct PrivacyPane: View {
 
     var body: some View {
         let privacy = privacy
+        let level = PrivacyLevel.level(of: privacy.wrappedValue)
         SettingsCardPane {
             if !store.profiles.isEmpty {
-                SettingsSection(title: "Profile", footnote: "Each profile has its own Shields and choices from the privacy panel. Spaces on one profile share them.") {
-                    SettingsPickerRow(title: "Settings for", detail: "The current space’s profile to begin with.",
+                SettingsSection(title: "Profile") {
+                    SettingsPickerRow(title: "Settings for", detail: "Each profile has its own Shields.",
                                       selection: Binding(get: { profile }, set: { picked = $0 })) {
                         Text("Default").tag(PrivacyProfile.defaultKey)
                         ForEach(store.profiles) { p in Text(p.name).tag(p.directoryName) }
@@ -35,101 +37,76 @@ struct PrivacyPane: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                SettingsHeader("Protection")
-                PrivacyLevelPicker(level: PrivacyLevel.level(of: privacy.wrappedValue)) { level in
+                SettingsHeader("Protection").settingsAnchor("Protection")
+                PrivacyLevelPicker(level: level) { level in
                     var p = privacy.wrappedValue
                     level.apply(to: &p)
                     privacy.wrappedValue = p
                 }
-                SettingsFootnote(PrivacyLevel.level(of: privacy.wrappedValue) == nil
-                                 ? "Custom: the switches below were changed by hand. Pick a level to go back to it."
-                                 : "A level sets the switches below. Change any of them to make it your own.")
+                // Nothing to say while a card is lit: it shows what is chosen.
+                if level == nil { SettingsFootnote("Custom. Pick a level to go back to it.") }
             }
             .padding(.bottom, Design.Space.section)
-            SettingsSection(title: "Shields", footnote: shieldsLine) {
+            SettingsSection(title: "Shields", footnote: shieldsOff ? "Shields are off: nothing is blocked or hidden." : nil) {
                 SettingsCardRow {
-                    SettingsIconLabel(title: "Filtering", detail: privacy.wrappedValue.filteringMode.detail + " A site can have its own in the privacy panel.",
-                                      symbol: "slider.horizontal.below.rectangle", color: .gray)
+                    SettingsLabel(title: "Filtering", detail: privacy.wrappedValue.filteringMode.detail)
                 } trailing: {
                     FilteringSlider(modes: FilteringMode.forEverySite, mode: privacy.wrappedValue.filteringMode) { privacy.wrappedValue.filteringMode = $0 }
                         .frame(width: Self.sliderWidth)
                 }
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                shieldsRow(.ads, color: .red, isOn: privacy.blockAds)
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                shieldsRow(.trackers, color: .orange, isOn: privacy.blockTrackers)
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                shieldsRow(.cookies, color: .yellow, isOn: privacy.blockCookieNotices)
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                shieldsRow(.annoyances, color: .indigo, isOn: privacy.blockAnnoyances)
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                shieldsRow(.malware, color: .green, isOn: privacy.blockMaliciousSites)
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                shieldsRow(.regional, color: .blue, isOn: privacy.useRegionalLists)
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
+                shieldsRow(.ads, isOn: privacy.blockAds)
+                shieldsRow(.trackers, isOn: privacy.blockTrackers)
+                shieldsRow(.cookies, isOn: privacy.blockCookieNotices)
+                shieldsRow(.annoyances, isOn: privacy.blockAnnoyances)
+                shieldsRow(.malware, isOn: privacy.blockMaliciousSites)
+                shieldsRow(.regional, isOn: privacy.useRegionalLists)
+                SettingsCardDivider()
                 SettingsCardRow {
-                    SettingsIconLabel(title: "Filter lists",
-                                      detail: "The lists uBlock Origin Lite starts with, written by the community. Niche looks for newer ones every six hours.",
-                                      symbol: "arrow.triangle.2.circlepath", color: .gray)
+                    SettingsLabel(title: "Filter lists", detail: FilterListsSheet.status(of: privacy.wrappedValue))
                 } trailing: {
-                    HStack(spacing: Design.Space.m) {
-                        Button("Credits") { showingCredits = true }
-                            .disabled(ShieldsService.shared.credits(for: privacy.wrappedValue.shieldsLists).isEmpty)
-                        Button(ShieldsService.shared.checking ? "Updating…" : "Update Now") { ShieldsService.shared.look() }
-                            .disabled(ShieldsService.shared.checking || privacy.wrappedValue.shieldsGroups.isEmpty)
-                    }
+                    Button("Manage…") { showingLists = true }.disabled(shieldsOff)
                 }
             }
-            .sheet(isPresented: $showingCredits) { ShieldsCredits(credits: ShieldsService.shared.credits(for: privacy.wrappedValue.shieldsLists)) { showingCredits = false } }
-            moreLists
+            .sheet(isPresented: $showingLists) { FilterListsSheet(privacy: privacy) { showingLists = false } }
             SettingsSection(title: "Tracking") {
-                SettingsCardRow {
-                    SettingsIconLabel(title: "Block third-party cookies",
-                                      detail: "A company embedded in another site’s page can’t use cookies to recognise you there.",
-                                      symbol: "person.crop.circle.badge.xmark", color: .purple)
-                } trailing: {
-                    SettingsSwitch(title: "Block third-party cookies", isOn: privacy.blockThirdPartyCookies)
-                }
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                SettingsCardRow {
-                    SettingsIconLabel(title: "Remove tracking codes from links",
-                                      detail: "Codes that say which ad or email you clicked are taken off a page’s address before it opens.",
-                                      symbol: "link.badge.plus", color: .teal)
-                } trailing: {
-                    SettingsSwitch(title: "Remove tracking codes from links", isOn: privacy.removeTrackingParameters)
-                }
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                SettingsCardRow {
-                    SettingsIconLabel(title: "Tell websites not to sell or share my data",
-                                      detail: "Sends the Global Privacy Control signal, which some laws require sites to honour.",
-                                      symbol: "megaphone.fill", color: .blue)
-                } trailing: {
-                    SettingsSwitch(title: "Tell websites not to sell or share my data", isOn: privacy.sendGlobalPrivacyControl)
-                }
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                SettingsCardRow {
-                    SettingsIconLabel(title: "Notice fingerprinting",
-                                      detail: "The privacy panel names scripts that read your Mac’s details to recognise it without a cookie.",
-                                      symbol: "touchid", color: .pink)
-                } trailing: {
-                    SettingsSwitch(title: "Notice fingerprinting", isOn: privacy.noticeFingerprinting)
-                }
+                SettingsToggleRow(title: "Block third-party cookies", isOn: privacy.blockThirdPartyCookies)
+                SettingsCardDivider()
+                SettingsToggleRow(title: "Remove tracking codes from links", isOn: privacy.removeTrackingParameters)
+                SettingsCardDivider()
+                SettingsToggleRow(title: "Tell websites not to sell or share my data", detail: "Global Privacy Control",
+                                  isOn: privacy.sendGlobalPrivacyControl)
+                SettingsCardDivider()
+                SettingsToggleRow(title: "Notice fingerprinting", detail: "The privacy panel names scripts that try to recognise this Mac.",
+                                  isOn: privacy.noticeFingerprinting)
             }
-            SettingsSection(title: "Privacy panel",
-                            footnote: PrivacyMonitor.shared.stats.line()) {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsHeader("Connections")
+                SettingsCard {
+                    SettingsToggleRow(title: "Always use secure connections", detail: "Warns before opening a site without HTTPS.",
+                                      isOn: privacy.httpsOnly)
+                    SettingsCardDivider()
+                    SecureDNSRows(error: $dnsError)
+                }
+                if let line = dnsFootnote { SettingsFootnote(line) }
+                if let dnsError { SettingsFootnote(dnsError).foregroundStyle(Design.danger) }
+            }
+            .padding(.bottom, Design.Space.section)
+            SettingsSection(title: "Data") {
                 SettingsCardRow {
-                    SettingsIconLabel(title: "See who a page talks to",
-                                      detail: "View ▸ Show Privacy Panel, or the shield beside a page’s address: every company on the page, what it learned, and a way to block it.",
-                                      symbol: "shield.lefthalf.filled", color: .green)
+                    SettingsLabel(title: "Browsing data")
+                } trailing: {
+                    Button("Clear…") { actions.openURL(BrowsingDataClear.pageURL) }
+                }
+                SettingsCardDivider()
+                SettingsCardRow {
+                    SettingsLabel(title: "Privacy panel", detail: PrivacyMonitor.shared.stats.line())
                 } trailing: {
                     Button("Show") { actions.showPrivacyPanel() }
                 }
                 if !PrivacyMonitor.shared.rules(for: profile).isEmpty {
-                    SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
+                    SettingsCardDivider()
                     SettingsCardRow {
-                        SettingsIconLabel(title: "Your own blocks and exceptions",
-                                          detail: "What you blocked, allowed or switched off in the panel.",
-                                          symbol: "slider.horizontal.3", color: .gray)
+                        SettingsLabel(title: "Sites and companies you changed")
                     } trailing: {
                         Button("Reset…") { confirmingReset = true }
                     }
@@ -141,95 +118,22 @@ struct PrivacyPane: View {
             } message: {
                 Text("Niche goes back to its own list on every site.")
             }
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsHeader("Connections")
-                SettingsCard {
-                    SettingsCardRow {
-                        SettingsIconLabel(title: "Always use secure connections",
-                                          detail: "Niche warns you before opening a site that doesn’t support HTTPS.",
-                                          symbol: "lock.fill", color: .green)
-                    } trailing: {
-                        SettingsSwitch(title: "Always use secure connections", isOn: privacy.httpsOnly)
-                    }
-                    SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
-                    SecureDNSRows(error: $dnsError)
-                }
-                if let line = dnsFootnote { SettingsFootnote(line) }
-                if let dnsError { SettingsFootnote(dnsError).foregroundStyle(Design.danger) }
-            }
-            .padding(.bottom, Design.Space.section)
-            SettingsSection(title: "Data") {
-                SettingsCardRow {
-                    SettingsIconLabel(title: "Browsing data", detail: "History, cookies and cached files for the current space’s profile.",
-                                      symbol: "trash.fill", color: .gray)
-                } trailing: {
-                    Button("Clear…") { actions.openURL(BrowsingDataClear.pageURL) }
-                }
-            }
         }
     }
 
     /// The filtering slider in its row: room for three names.
     private static let sliderWidth: CGFloat = 200
 
-    /// The optional lists (`ShieldsCatalog`), by what they are for. Nothing until the catalogue
-    /// has arrived, and nothing while Shields are off.
-    @ViewBuilder private var moreLists: some View {
-        let sections = ShieldsService.shared.catalog.sections
-        let privacy = privacy
-        if !sections.isEmpty, !privacy.wrappedValue.shieldsGroups.isEmpty {
-            SettingsSection(title: "More lists",
-                            footnote: "Optional lists, off to start with as in uBlock Origin Lite. More lists block more, and each one is one more thing that can break a page.") {
-                let entries = sections.flatMap { section in section.entries.map { (section.group, $0) } }
-                ForEach(Array(entries.enumerated()), id: \.element.1.id) { i, pair in
-                    if i > 0 { SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset) }
-                    SettingsCardRow {
-                        SettingsIconLabel(title: pair.1.title, detail: extraDetail(pair.1, group: pair.0), symbol: pair.0.symbol, color: .gray)
-                    } trailing: {
-                        SettingsSwitch(title: pair.1.title, isOn: Binding(
-                            get: { privacy.wrappedValue.extraShieldsLists.contains(pair.1.id) },
-                            set: { on in if on { privacy.wrappedValue.extraShieldsLists.insert(pair.1.id) } else { privacy.wrappedValue.extraShieldsLists.remove(pair.1.id) } }))
-                    }
-                }
-            }
-        }
-    }
-
-    private func extraDetail(_ entry: ShieldsCatalog.Entry, group: ShieldsGroup) -> String {
-        if ShieldsService.shared.extrasPending.contains(entry.id), privacy.wrappedValue.extraShieldsLists.contains(entry.id) { return "Getting the list…" }
-        return entry.detail.isEmpty ? group.title : entry.detail
-    }
-
     @State private var dnsError: String?
     @State private var confirmingReset = false
-    @State private var showingCredits = false
+    @State private var showingLists = false
 
-    /// One switch of Shields: what a group of filter lists is for.
-    private func shieldsRow(_ group: ShieldsGroup, color: Color, isOn: Binding<Bool>) -> some View {
-        SettingsCardRow {
-            SettingsIconLabel(title: group.title, detail: group.detail, symbol: group.symbol, color: color)
-        } trailing: {
-            SettingsSwitch(title: group.title, isOn: isOn)
-        }
-    }
+    private var shieldsOff: Bool { privacy.wrappedValue.shieldsGroups.isEmpty }
 
-    /// Under the switches: how much is loaded and how fresh it is.
-    private var shieldsLine: String {
-        let lists = privacy.wrappedValue.shieldsLists
-        switch ShieldsService.shared.status(for: lists) {
-        case .off: return "Shields are off: nothing is blocked or hidden."
-        case .waiting: return "Getting the filter lists. Nothing is blocked until they arrive."
-        case .ready(let rules):
-            let number = NumberFormatter()
-            number.numberStyle = .decimal
-            var line = "\(number.string(from: NSNumber(value: rules)) ?? "\(rules)") rules from \(PrivacyWords.count(ShieldsService.shared.credits(for: lists).count, "list"))"
-            if let built = ShieldsService.shared.built {
-                let date = RelativeDateTimeFormatter()
-                date.unitsStyle = .full
-                line += ", put together \(date.localizedString(for: built, relativeTo: Date()))"
-            }
-            return line + "."
-        }
+    /// One switch of Shields, under the row before it: what a group of filter lists is for.
+    @ViewBuilder private func shieldsRow(_ group: ShieldsGroup, isOn: Binding<Bool>) -> some View {
+        SettingsCardDivider()
+        SettingsToggleRow(title: group.title, detail: group.detail, isOn: isOn)
     }
 
     private var dnsFootnote: String? {
@@ -249,7 +153,7 @@ private struct SecureDNSRows: View {
 
     var body: some View {
         SettingsCardRow {
-            SettingsIconLabel(title: "Secure DNS", symbol: "network.badge.shield.half.filled", color: .blue)
+            SettingsLabel(title: "Secure DNS")
         } trailing: {
             Picker("Secure DNS", selection: choice) {
                 Text("Automatic").tag(SecureDNSChoice.automatic)
@@ -265,7 +169,7 @@ private struct SecureDNSRows: View {
             .onChange(of: liveCustom, initial: true) { if let liveCustom { customText = liveCustom } }
         }
         if showsCustom {
-            SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
+            SettingsCardDivider()
             SettingsCardRow {
                 SettingsTextField(placeholder: "https://dns.example/dns-query{?dns}", text: $customText, onSubmit: saveCustom)
                     .disabled(dns.isManaged)
@@ -356,44 +260,90 @@ struct PrivacyLevelPicker: View {
     static let cardHeight: CGFloat = 112
 }
 
-/// Who wrote the filter lists in use, with each list's licence and a link to it.
-private struct ShieldsCredits: View {
-    let credits: [ShieldsService.Credit]
+/// The filter lists behind Shields: how fresh they are, the optional ones to switch on, and who
+/// writes each, with its licence and a link.
+private struct FilterListsSheet: View {
+    @Binding var privacy: PrivacySettings
     let done: () -> Void
+    private let shields = ShieldsService.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Design.Space.l) {
-            Text("Filter lists").font(Design.Font.title)
-            Text("Shields runs on lists written and kept up by volunteers. Niche downloads them as they are; each stays under its own licence.")
-                .font(Design.Font.detail).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: Design.Space.l) {
+                VStack(alignment: .leading, spacing: Design.Space.xs) {
+                    Text("Filter lists").font(Design.Font.title)
+                    Text(Self.status(of: privacy) ?? "").font(Design.Font.detail).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button(shields.checking ? "Updating…" : "Update Now") { shields.look() }.disabled(shields.checking)
+            }
+            .padding(Design.Space.xxl)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(credits.enumerated()), id: \.element.id) { i, credit in
-                        if i > 0 { Rectangle().fill(Design.hairline).frame(height: Design.Space.hair) }
-                        HStack(alignment: .firstTextBaseline, spacing: Design.Space.m) {
-                            VStack(alignment: .leading, spacing: Design.Space.hair) {
-                                Text(credit.title).font(Design.Font.body)
-                                Text("\(credit.group.title) · \(credit.licence)").font(Design.Font.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: Design.Space.m)
-                            if let url = URL(string: credit.homepage) {
-                                Link("Website", destination: url).font(Design.Font.caption)
+                    ForEach(shields.catalog.sections, id: \.group) { section in
+                        SettingsSection(title: section.group.title) {
+                            ForEach(Array(section.entries.enumerated()), id: \.element.id) { i, entry in
+                                if i > 0 { SettingsCardDivider() }
+                                SettingsToggleRow(title: entry.title, detail: detail(entry), isOn: isOn(entry.id))
                             }
                         }
-                        .padding(.vertical, Design.Space.m)
+                    }
+                    let credits = shields.credits(for: privacy.shieldsLists)
+                    if !credits.isEmpty {
+                        SettingsSection(title: "In use", footnote: "Written and kept up by volunteers.") {
+                            ForEach(Array(credits.enumerated()), id: \.element.id) { i, credit in
+                                if i > 0 { SettingsCardDivider() }
+                                SettingsCardRow {
+                                    SettingsLabel(title: credit.title, detail: "\(credit.group.title) · \(credit.licence)")
+                                } trailing: {
+                                    if let url = URL(string: credit.homepage) { Link("Website", destination: url).font(Design.Font.detail) }
+                                }
+                            }
+                        }
                     }
                 }
+                .padding(.horizontal, Design.Space.xxl)
             }
+            Rectangle().fill(Design.hairline).frame(height: Design.Space.hair)
             HStack {
+                Text("More lists block more, and break more pages.").font(Design.Font.detail).foregroundStyle(.secondary)
                 Spacer()
                 Button("Done", action: done).buttonStyle(.settingsProminent).keyboardShortcut(.defaultAction)
             }
+            .padding(.horizontal, Design.Space.xxl)
+            .padding(.vertical, Design.Space.l)
         }
-        .padding(Design.Space.xxl)
-        .frame(width: ShieldsCredits.width, height: ShieldsCredits.height)
+        .buttonStyle(.settings)
+        .tint(Design.accent)
+        .frame(width: Self.width, height: Self.height)
     }
 
-    static let width: CGFloat = 460
-    static let height: CGFloat = 480
+    private func isOn(_ id: String) -> Binding<Bool> {
+        Binding(get: { privacy.extraShieldsLists.contains(id) },
+                set: { on in if on { privacy.extraShieldsLists.insert(id) } else { privacy.extraShieldsLists.remove(id) } })
+    }
+
+    private func detail(_ entry: ShieldsCatalog.Entry) -> String {
+        shields.extrasPending.contains(entry.id) && privacy.extraShieldsLists.contains(entry.id) ? "Getting the list…" : entry.detail
+    }
+
+    /// How much is loaded and how fresh it is; nil while Shields are off.
+    static func status(of privacy: PrivacySettings) -> String? {
+        let shields = ShieldsService.shared
+        switch shields.status(for: privacy.shieldsLists) {
+        case .off: return nil
+        case .waiting: return "Getting the filter lists. Nothing is blocked until they arrive."
+        case .ready(let rules):
+            var line = "\(rules.formatted()) rules"
+            if let built = shields.built {
+                let date = RelativeDateTimeFormatter()
+                date.unitsStyle = .full
+                line += ", updated \(date.localizedString(for: built, relativeTo: Date()))"
+            }
+            return line
+        }
+    }
+
+    private static let width: CGFloat = 520
+    private static let height: CGFloat = 560
 }
