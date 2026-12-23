@@ -477,7 +477,7 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
     private func setButtons(_ actions: [DownloadAction]) {
         let usePills = alwaysShowsActions
         guard actions != shownButtons || usePills != shownAsDecisionPills else {
-            for b in buttons { b.colors = colors }
+            for b in buttons { b.colors = colors; b.tint = colors.ink(.secondary) }
             for b in decisionButtons { b.colors = colors }
             return
         }
@@ -503,6 +503,7 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
                     guard let self, let listed = self.listed else { return }
                     DownloadHistory.shared.perform(action, on: listed)
                 }
+                b.tint = colors.ink(.secondary)
                 b.isHidden = !showsActionControls
                 addSubview(b)
                 return b
