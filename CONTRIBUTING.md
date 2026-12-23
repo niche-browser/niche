@@ -6,8 +6,9 @@ too, within the rules below.
 ## What fits
 
 - **Sleek and native.** AppKit and SwiftUI, Chromium through CEF. Every surface should feel
-  like it belongs on the Mac: quiet, fast, precise. Arc's behaviour is the baseline where Niche
-  has the same feature; change it when the change is better, and show why.
+  like it belongs on the Mac: quiet, fast, precise. Niche has its own character now
+  ([docs/design.md](docs/design.md)); another browser doing it is not a reason, being better for
+  the person using it is.
 - **Local first.** No account, no server, no telemetry. Anything that would send a page or a
   prompt off the Mac needs the user's explicit choice.
 - **English only, for now.** The interface isn't translated yet. Web pages and Chromium's own
@@ -22,7 +23,8 @@ scripts/dev.sh            # dev loop: debug NicheDev.app, rebuilds + relaunches 
 scripts/build.sh          # release build at build/Niche.app
 ```
 
-You need macOS 14+ on Apple silicon, Xcode 16+ and CMake (`brew install cmake`).
+You need macOS 14+ on Apple silicon, Xcode 16+, CMake (`brew install cmake`) and
+[Rust](https://rustup.rs).
 [docs/development.md](docs/development.md) has the layout, the `niche://` scripting hooks and
 how to run a test instance next to your daily Niche.
 

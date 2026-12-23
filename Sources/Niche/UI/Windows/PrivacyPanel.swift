@@ -120,11 +120,6 @@ final class PrivacyPanelCard: NSView {
         layer?.cornerRadius = cornerRadius
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        let host = NSHostingView(rootView: PrivacyPanelView(model: model))
-        host.autoresizingMask = [.width, .height]
-        host.frame = bounds
-        addSubview(host)
-        self.host = host
         setAccessibilityElement(false)
         setAccessibilityLabel("Privacy")
     }
@@ -144,7 +139,22 @@ final class PrivacyPanelCard: NSView {
 
     override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); syncShadow() }
     override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); syncShadow() }
-    override var isHidden: Bool { didSet { syncShadow() } }
+    override var isHidden: Bool { didSet { syncShadow(); syncHost() } }
+
+    /// The SwiftUI panel exists only while the card shows: closed, it followed every page's requests
+    /// and drew its live dot 120 times a second at no size at all, in every window.
+    private func syncHost() {
+        if isHidden {
+            host?.removeFromSuperview()
+            host = nil
+        } else if host == nil {
+            let host = NSHostingView(rootView: PrivacyPanelView(model: model))
+            host.autoresizingMask = [.width, .height]
+            host.frame = bounds
+            addSubview(host)
+            self.host = host
+        }
+    }
 
     private func syncShadow() {
         let on = castsShadow && cornerRadius > 0 && !isHidden && superview != nil
@@ -391,23 +401,49 @@ private enum PrivacyTone {
 
 /// "Live" beside the title: the panel follows the page as it happens.
 private struct PrivacyLiveBadge: View {
-    @State private var low = false
-
     var body: some View {
         HStack(spacing: Design.Space.xs) {
-            Circle().fill(Design.positive)
-                .frame(width: Design.Space.s, height: Design.Space.s)
-                .opacity(low ? PrivacyPanelMetrics.liveLow : 1)
+            BreathingDot().frame(width: Design.Space.s, height: Design.Space.s)
             Text("Live").font(Design.Font.caption.weight(.medium)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, Design.Space.m)
         .padding(.vertical, Design.Space.xxs)
         .background(Capsule().fill(Design.fill(.subtle)))
-        .onAppear {
-            guard !Design.Motion.reduced else { return }
-            withAnimation(.easeInOut(duration: PrivacyPanelMetrics.liveBreath).repeatForever(autoreverses: true)) { low = true }
-        }
         .accessibilityHidden(true)
+    }
+}
+
+/// The live dot. Core Animation breathes it in the window server; as a SwiftUI animation it laid
+/// the whole panel out again on every frame the display draws.
+private struct BreathingDot: NSViewRepresentable {
+    func makeNSView(context: Context) -> Dot { Dot() }
+    func updateNSView(_ view: Dot, context: Context) {}
+
+    final class Dot: NSView {
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() { layer?.backgroundColor = NSColor(Design.positive).cgColor }
+        override func layout() {
+            super.layout()
+            layer?.cornerRadius = bounds.height / 2
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !Design.Motion.reduced else { return }
+            let breath = CABasicAnimation(keyPath: "opacity")
+            breath.fromValue = 1
+            breath.toValue = PrivacyPanelMetrics.liveLow
+            breath.duration = PrivacyPanelMetrics.liveBreath
+            breath.autoreverses = true
+            breath.repeatCount = .infinity
+            breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer?.add(breath, forKey: "breath")
+        }
     }
 }
 

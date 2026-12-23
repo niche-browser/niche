@@ -51,6 +51,32 @@ struct KeyAction: Identifiable, Hashable {
     var inCommandBar: Bool = true
     /// The command bar row's glyph, where Arc gives the command its own (else ⌘).
     var symbol: String? = nil
+    /// Its glyph in the command bar.
+    var barSymbol: String { symbol ?? Self.symbols[id] ?? "command" }
+
+    private static let symbols: [String: String] = [
+        "newTab": "plus.square", "newBlankWindow": "macwindow", "newIncognitoWindow": "eyeglasses", "newLittleWindow": "macwindow.on.rectangle",
+        "reopenClosedTab": "arrow.uturn.backward", "editURL": "magnifyingglass", "newFolder": "folder.badge.plus", "newGitHubLiveFolder": "folder.badge.gearshape",
+        "newSpace": "square.stack", "newBoost": "paintbrush.pointed", "newEasel": "scribble", "closeTab": "xmark",
+        "capturePage": "camera.viewfinder", "captureFullPage": "camera.viewfinder", "capturePortrait": "camera.viewfinder",
+        "savePageAs": "square.and.arrow.down", "print": "printer", "copyURL": "link", "copyURLMarkdown": "link", "copyURLQuote": "quote.opening",
+        "find": "text.magnifyingglass", "toggleSidebar": "sidebar.left", "toggleToolbar": "menubar.rectangle", "collapsePinned": "pin",
+        "reload": "arrow.clockwise", "hardReload": "arrow.clockwise", "toggleDeveloperMode": "hammer", "resetZoom": "1.magnifyingglass",
+        "zoomIn": "plus.magnifyingglass", "zoomOut": "minus.magnifyingglass", "viewSource": "chevron.left.forwardslash.chevron.right",
+        "devTools": "wrench.and.screwdriver", "cast": "airplayvideo", "taskManager": "gauge.with.dots.needle.50percent", "pictureInPicture": "pip",
+        "addSplitView": "rectangle.split.2x1", "closeSplitPane": "rectangle.split.2x1", "separateFromSplit": "rectangle.split.2x1",
+        "flipSplitOrientation": "rectangle.split.1x2", "editSpace": "paintpalette", "changeProfile": "person.crop.circle", "deleteSpace": "trash",
+        "manageSpaces": "square.stack", "pinTab": "pin", "revealTab": "scope", "clearToday": "archivebox", "favoriteTab": "star",
+        "joinNextMeeting": "video", "renameTab": "pencil", "duplicateTab": "plus.square.on.square", "resetTab": "arrow.counterclockwise",
+        "muteTab": "speaker.slash", "resetSpaceTabs": "arrow.counterclockwise", "collapseAllFolders": "folder", "expandAllFolders": "folder",
+        "openExtensions": "puzzlepiece.extension", "goBack": "chevron.left", "goForward": "chevron.right", "viewArchive": "clock",
+        "showArchive": "archivebox", "openLibrary": "books.vertical", "viewDownloads": "arrow.down.circle", "viewBoosts": "paintbrush.pointed",
+        "viewEasels": "scribble", "viewMedia": "photo.on.rectangle", "stayOnTop": "pin.square", "closeLittleWindows": "macwindow.on.rectangle",
+        "littleWindowOpenInMenu": "macwindow.on.rectangle", "settings": "gearshape", "setDefaultBrowser": "checkmark.seal",
+        "importData": "square.and.arrow.down.on.square", "rebuildArcProfiles": "person.2.crop.square.stack", "clearBrowsingData": "trash",
+        "languageSettings": "globe", "checkForUpdates": "arrow.triangle.2.circlepath", "essentialShortcuts": "keyboard", "revealData": "folder",
+        "copyAppInfo": "info.circle",
+    ]
 
     var primary: Shortcut? { shortcuts.first }
 }
@@ -271,7 +297,7 @@ final class KeyBindingRegistry {
             KeyAction(id: "settings", name: "Settings…", section: .app, shortcuts: [Shortcut(",", cmd)], triggers: ["preferences", "settings"]),
             // Arc's app menu shows ⌘♡ beside it, a glyph no key types (see buildMenus).
             KeyAction(id: "setDefaultBrowser", name: "Set as Default Browser", section: .app, shortcuts: [], triggers: ["default browser"]),
-            KeyAction(id: "importData", name: "Import from Arc or Dia…", section: .app, shortcuts: [], triggers: ["import", "arc", "dia"]),
+            KeyAction(id: "importData", name: "Import from Another Browser…", section: .app, shortcuts: [], triggers: ["import", "arc", "dia", "chrome", "safari", "firefox"]),
             KeyAction(id: "rebuildArcProfiles", name: "Rebuild Profiles from Arc…", section: .app, shortcuts: [], triggers: ["profiles", "arc profiles"]),
             // Chrome's app menu item and key; Arc has neither, only Settings ▸ Profiles ▸ Clear Browsing Data.
             KeyAction(id: "clearBrowsingData", name: "Clear Browsing Data…", section: .app, shortcuts: [Shortcut(Shortcut.delete, cmdShift)],

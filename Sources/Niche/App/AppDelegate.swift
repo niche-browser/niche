@@ -776,13 +776,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The little window that owns the key window (the window itself, or its
     /// Chrome-style page window, which is a child).
     var keyLittleWindow: LittleWindowController? {
-        if let key = NSApp.keyWindow {
-            return littleWindows.first { !$0.isParked && ($0.window === key || $0.window === key.parent) }
-        }
+        if let key = NSApp.keyWindow { return littleWindow(holding: key) }
         // No key window while the app is inactive (e.g. during a niche:// handoff from a
         // second launch): the frontmost window stands in for it.
-        guard let front = NSApp.orderedWindows.first(where: { $0.isVisible && !($0 is NSPanel) }) else { return nil }
-        return littleWindows.first { !$0.isParked && ($0.window === front || $0.window === front.parent) }
+        return windowsFrontToBack.first { !($0 is NSPanel) || $0 is LittleWindow }.flatMap(littleWindow(holding:))
+    }
+
+    /// Niche's windows on screen, front to back. NSApp.orderedWindows leaves panels out, and a
+    /// Little Window is one.
+    var windowsFrontToBack: [NSWindow] {
+        (NSWindow.windowNumbers(options: []) ?? []).compactMap { NSApp.window(withWindowNumber: $0.intValue) }
+    }
+
+    /// The Little Window `window` is or hangs from: a page's alert is a window over its page window,
+    /// two up, and a command given under it closed the browser window behind.
+    private func littleWindow(holding window: NSWindow) -> LittleWindowController? {
+        for w in sequence(first: window, next: \.parent) {
+            if let little = littleWindows.first(where: { $0.window === w }) { return little.isParked ? nil : little }
+        }
+        return nil
     }
 
     /// Creates a little window without showing it (`url` nil = popup host).
@@ -1008,6 +1020,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 settingsController?.show(p)
                 return
             }
+            // barColor=<label>: the colour the open page's bar has taken, on a log line.
+            if let label = dict["barColor"] {
+                NicheLog.note("bar[\(label)] \(main.browsers.visibleTabID.flatMap { main.browsers.runtime(for: $0)?.themeColor.uppercased() } ?? "none")")
+                return
+            }
+            // settingsSearch=<text>: the text typed in Settings' search field.
+            if let text = dict["settingsSearch"] { showSettingsWindow(); settingsController?.search(text); return }
+            // settingsFind=<words>: Settings at the first row a search for them finds.
+            if let words = dict["settingsFind"], let entry = SettingsIndex.search(words).first { showSettings(entry); return }
             // Scenario hooks (scripts/scenario.sh): what a journey needs without a pointer.
             if dict["checkStore"] != nil { logSidebarProblems(); return }
             // releaseFrames: hidden tabs' page windows release Chromium's evicted frames now (#195).
@@ -1097,6 +1118,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // peeks=<label>: each window's Peeks, on screen or waiting on their tab, and their pages (#242).
             if let label = dict["peeks"] {
                 for m in mainWindows { NSLog("Niche peeks %@: %@", label, m.peeksShown()) }
+                return
+            }
+            // littles=<label>: every Little Window and whether its page is in its frame.
+            if let label = dict["littles"] {
+                let all = littleWindows.map(\.pageReadout)
+                NSLog("Niche littles %@: %@", label, all.isEmpty ? "none" : all.joined(separator: ", "))
                 return
             }
             // peekCatcher=<label>: whether the shown Peek's click catcher leaves the sidebar alone (#242).
@@ -1707,6 +1734,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             key.performClose(nil)
             return
         }
+        // So do DevTools in a window of their own: ⌘W closed the page's tab behind them.
+        if ["closeTab", "closeWindow"].contains(id), let front = NSApp.keyWindow ?? windowsFrontToBack.first(where: { !($0 is NSPanel) || $0 is LittleWindow }),
+           FloatingDevTools.isWindow(front) {
+            front.performClose(nil)
+            return
+        }
         // A key Little Window takes the page/window actions first (⌘W, ⌘L, ⌘R…).
         if let little = keyLittleWindow, little.handle(action: id) { return }
         let current = store.selectedTabID
@@ -1929,6 +1962,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsController?.show(pane)
     }
 
+    /// Settings, opened at a row (its search, the command bar).
+    func showSettings(_ entry: SettingsIndex.Entry) {
+        showSettingsWindow()
+        settingsController?.reveal(entry)
+    }
+
     func showSettingsWindow() {
         if settingsController == nil {
             let actions = SettingsActions(
@@ -1976,7 +2015,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         leaveMenuBarForWindow()
         settingsController?.didShow()
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        // A background test copy leaves the keyboard with the app in front.
+        if HitchMonitor.background { settingsWindow?.orderFront(nil) } else { settingsWindow?.makeKeyAndOrderFront(nil) }
     }
 
     // MARK: Menus (Arc's layout)

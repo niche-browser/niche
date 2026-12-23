@@ -12,7 +12,7 @@ struct AdvancedPane: View {
         SettingsCardPane {
             SettingsSection(title: "Websites") {
                 SettingsToggleRow(title: "Chrome engine for pages",
-                                  detail: "Extensions and Chrome DevTools. Takes effect after a restart.",
+                                  detail: "For extensions and Chrome DevTools. Changes after a restart.",
                                   isOn: $store.settings.chromeEngine)
                 SettingsCardDivider()
                 SettingsToggleRow(title: "Let websites read your theme colors", isOn: $store.settings.shareThemeWithWebsites)
@@ -23,40 +23,35 @@ struct AdvancedPane: View {
             }
             SettingsSection(title: "Your data") {
                 SettingsCardRow {
-                    SettingsIconLabel(title: "Import", detail: "Spaces, tabs, passwords and extensions from \(importSources).",
-                                      symbol: "square.and.arrow.down", color: .blue)
+                    SettingsLabel(title: "Import", detail: "Spaces, tabs, passwords and extensions from \(importSources)")
                 } trailing: {
                     Button("Import…") { actions.importData() }
                 }
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
+                SettingsCardDivider()
                 SettingsCardRow {
-                    SettingsIconLabel(title: "Export", detail: "Favorites, pinned tabs and folders as a bookmarks file.",
-                                      symbol: "square.and.arrow.up", color: .indigo)
+                    SettingsLabel(title: "Export", detail: "Favorites, pinned tabs and folders as a bookmarks file")
                 } trailing: {
                     Button("Export…") { SidebarExport.run(store, in: NSApp.keyWindow) }
                 }
             }
             SettingsSection(title: "Troubleshooting") {
                 SettingsCardRow {
-                    SettingsIconLabel(title: "Performance", detail: "Freezes, CPU and memory, measured on this Mac.",
-                                      symbol: "gauge.with.dots.needle.67percent", color: .orange)
+                    SettingsLabel(title: "Performance")
                 } trailing: {
                     Button("Open") { nav.show(.performance) }
                 }
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
+                SettingsCardDivider()
                 SettingsCardRow {
-                    SettingsIconLabel(title: "Data folder", detail: "Profiles, settings and logs.", symbol: "folder.fill", color: .gray)
+                    SettingsLabel(title: "Data folder")
                         .help(AppPaths.supportDir.path)
                 } trailing: {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([AppPaths.supportDir]) }
                 }
-                SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset)
+                SettingsCardDivider()
                 SettingsCardRow {
-                    SettingsIconLabel(title: "Browser engine", detail: "Chromium \(NicheCEFRuntime.chromiumVersion())",
-                                      symbol: "cpu", color: .teal)
-                        .textSelection(.enabled)
+                    SettingsLabel(title: "Browser engine")
                 } trailing: {
-                    EmptyView()
+                    Text("Chromium \(NicheCEFRuntime.chromiumVersion())").foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
         }

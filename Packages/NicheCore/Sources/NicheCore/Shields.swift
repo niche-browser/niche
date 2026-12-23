@@ -27,20 +27,17 @@ public enum ShieldsGroup: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// One plain sentence under the switch.
-    public var detail: String {
+    /// A line under the switch, only where its name leaves a question.
+    public var detail: String? {
         switch self {
-        case .core: "Exceptions and fixes that keep pages working."
-        case .ads: "Banners, video ads and sponsored slots are blocked, and the gaps they leave are closed."
-        case .trackers: "Companies that follow you from site to site are cut off before they hear of a visit."
-        case .cookies: "Cookie notices are answered with “essential only” where Niche knows the site, and hidden elsewhere."
-        case .annoyances: "Newsletter pop-ups and “allow notifications?” prompts that sites put in front of the page."
-        case .malware: "Sites and files known to spread malware are not loaded."
-        case .regional: "Extra lists for sites in the languages this Mac uses."
+        case .core, .ads, .trackers, .regional: nil
+        case .cookies: "Answered with “essential only” where Niche can, hidden elsewhere."
+        case .annoyances: "Newsletter boxes and “allow notifications?” prompts."
+        case .malware: "Known to spread malware."
         }
     }
 
-    /// The SF Symbol beside the switch.
+    /// The group’s SF Symbol.
     public var symbol: String {
         switch self {
         case .core: "wrench.and.screwdriver"

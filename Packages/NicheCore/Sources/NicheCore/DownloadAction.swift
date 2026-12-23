@@ -32,7 +32,7 @@ public enum DownloadAction: String, CaseIterable, Sendable {
         case .cancel, .remove: "xmark"
         case .retry: "arrow.clockwise"
         case .open: "arrow.up.forward.app"
-        case .showInFinder: "magnifyingglass"
+        case .showInFinder: "folder"
         case .copyFile: "doc.on.doc"
         case .copyLink: "link"
         case .moveToTrash, .discard: "trash"

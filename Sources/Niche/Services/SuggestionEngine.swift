@@ -1,4 +1,5 @@
 import Foundation
+import NicheCore
 
 enum CommandBarMode: Equatable {
     /// ⌘T: commit creates a new tab in the current space.
@@ -18,6 +19,10 @@ enum SuggestionKind: Equatable {
     case switchSpace(UUID)
     case moveToSpace(UUID)
     case moveToFolder(UUID)
+    /// A sum or conversion worked out here (QuickAnswer); Return copies the number.
+    case answer(String)
+    /// A row of the Settings window (SettingsIndex).
+    case setting(SettingsIndex.Entry)
 }
 
 struct Suggestion: Identifiable, Equatable {
@@ -89,6 +94,7 @@ final class SuggestionEngine {
             items.append(contentsOf: topDomainSuggestions(q))
         }
         items.append(contentsOf: commandSuggestions(q, currentTabID: currentTabID))
+        if q.count >= Self.settingsFrom { items.append(contentsOf: settingRows(q, titlesOnly: true).map(\.suggestion)) }
 
         // Learned: the user picked this URL for this query before.
         if let learned = store.ranking.queriesToSelected[q] {
@@ -121,6 +127,11 @@ final class SuggestionEngine {
             if at < Self.maxRows {
                 items.insert(contentsOf: searchSuggestions(query, after: items).prefix(Self.maxRows - at), at: at)
             }
+        }
+        // Above everything: the sum is what was asked, and searching it is one row down.
+        if let answer = QuickAnswer.of(query) {
+            items.insert(Suggestion(id: "answer", kind: .answer(answer.copied), title: answer.text, subtitle: "", url: nil, faviconKey: nil,
+                                    symbol: "equal", trailing: "Copy", score: 1000), at: 0)
         }
         result.items = Array(items.prefix(Self.maxRows))
         result.inlineCompletion = completion?.text
@@ -167,7 +178,7 @@ final class SuggestionEngine {
         let rows = actionRows(q, currentTabID: currentTabID).filter { row in
             if case .command(let id) = row.suggestion.kind { return ActionSearchScope.lists(actionID: id) }
             return true
-        }
+        } + (q.isEmpty ? [] : settingRows(q, titlesOnly: false))
         let ranked = ActionSearchScope.rank(rows.indices.map {
             ActionSearchScope.Candidate(id: $0, score: rows[$0].suggestion.score, uses: rows[$0].uses)
         }, typed: !q.isEmpty)
@@ -386,7 +397,7 @@ final class SuggestionEngine {
             let s = nameScore(a.name, triggers: a.triggers)
             guard s > 0 else { continue }
             out.append((Suggestion(id: "cmd:\(a.id)", kind: .command(a.id), title: a.name, subtitle: "Command",
-                                   url: nil, faviconKey: nil, symbol: a.symbol ?? "command", trailing: a.primary?.display, score: s),
+                                   url: nil, faviconKey: nil, symbol: a.barSymbol, trailing: a.primary?.display, score: s),
                         store.ranking.commandUsage[a.id] ?? 0))
         }
         for space in incognito ? [] : store.orderedSpaces {
@@ -415,6 +426,22 @@ final class SuggestionEngine {
         }
         return out
     }
+
+    /// Settings the text names, under the commands that match as well: picking one opens the window
+    /// at that row.
+    private func settingRows(_ q: String, titlesOnly: Bool) -> [(suggestion: Suggestion, uses: Int)] {
+        SettingsIndex.search(q, titlesOnly: titlesOnly, limit: Self.mostSettings).map { entry in
+            let pane = SettingsPane(rawValue: entry.pane)
+            return (Suggestion(id: "setting:\(entry.id)", kind: .setting(entry), title: entry.title, subtitle: pane?.title ?? "",
+                               url: nil, faviconKey: nil, symbol: pane?.symbol, trailing: "Settings", score: Self.settingScore), 0)
+        }
+    }
+
+    private static let mostSettings = 2
+    /// Letters typed before the bar offers settings: "pa" is a site on its way.
+    private static let settingsFrom = 3
+    /// Under a command named by its first letters or a trigger word (68 and up).
+    private static let settingScore = 60.0
 
     private func recentSuggestions(excluding current: UUID?) -> [Suggestion] {
         let tabs = store.commandBarTabs(window: nil).filter { $0.id != current }

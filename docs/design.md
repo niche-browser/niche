@@ -16,7 +16,6 @@ value that is one component's own (an illustration's colour, a measured timing) 
 | `Design.surface` | A grouped card on a window background. |
 | `Design.hairline` | Dividers between rows and panel outlines. |
 | `Design.rowHover`, `Design.rowSelected` | Neutral plates for hovered and selected rows. Selection is never a saturated fill. |
-
 | `Design.ink(_:)`, `inkColor(_:)` | Text and glyphs by emphasis (primary, secondary, tertiary, quaternary), following the window's appearance. |
 | `Design.onDark(_:)`, `onLight(_:)` | The same four steps as white or black ink, for a surface that is dark (or light) in both appearances. |
 | `Design.fill(_:)`, `fillNS`, `fillOnDark` | Neutral plates: subtle, hover, selected, pressed, strong. |
@@ -70,15 +69,28 @@ measurement.
 
 Every pane is built from `SettingsKit.swift`: `SettingsSection` (header, card, optional
 footnote), rows from `SettingsToggleRow`, `SettingsPickerRow` or `SettingsCardRow`, separated by
-`SettingsCardDivider`. Explain a switch in its row's `detail`, not in a paragraph under the card;
-a footnote is one or two lines. Switches are small (`.controlSize(.small)`). No right-aligned
-"Label:" forms.
+`SettingsCardDivider`. The title does the explaining: a row gets a `detail` only when the title
+leaves a question open, and a card a footnote only for what no row can say, in one or two lines.
+Switches are small (`.controlSize(.small)`); a time that can be off is one menu with "Never" in it,
+not a switch beside a menu. No right-aligned "Label:" forms, and no coloured plates behind icons.
+Long lists (the filter lists, a site's choices) open in a sheet from a "Manage…" button.
+
+The field over the sidebar (⌘F) searches every row by its title and by the words people use for it
+(`SettingsIndex` in NicheCore, which a new row joins; a test checks that each title is still in its
+pane). Return opens the row's pane, scrolls to it and lights it for a moment. The command bar finds
+the same rows.
 
 ## Command bar
 
 `CommandBarView`: a glass panel (HUD material under a graphite tint), 52 pt search field at
-17 pt, 40 pt rows with 13 pt medium titles and tertiary details, and a footer of keyboard hints.
-Rows are reused AppKit views; keep a keystroke to a few label updates.
+17 pt, 40 pt rows with 13 pt medium titles and tertiary details, and a footer that says what the
+keys do to the selected row. Rows are reused AppKit views; keep a keystroke to a few label updates.
+The selection is one plate that glides from row to row, what was typed stands out in each title,
+and shortcuts are drawn as keycaps.
+
+Besides tabs, history, bookmarks, commands and searches it answers on the Mac: a sum, a percentage
+or a unit conversion shows its result as the first row and Return copies it (`QuickAnswer`), and
+from three letters on a setting whose title matches is a row that opens Settings on it.
 
 Opened by Add Split View, the bar fills the empty pane: an open tab's row reads "Open in Split"
 and puts that tab in the pane instead of switching to it. A Today tab of the space moves in; a
@@ -128,6 +140,10 @@ behind everything). While the page loads the bar has the ground the page has dra
 the canvas, never white over a dark page, and `BarLoadingSheen` crosses it: a soft band of the
 bar's ink with a thin accent beam along its lower edge, which fade when the page has loaded.
 Still under Reduce motion.
+
+The bar keeps up with the page: its top edge is read again once a scroll has settled and shortly
+after a click, so a header that changes colour takes the bar with it. The bar's colour and its
+glyphs cross over together (`Design.Motion.standard`), so ink is never left on the wrong ground.
 
 ## Where the space is named
 
@@ -206,22 +222,27 @@ server gives no size; a download with no thumbnail in this window draws an accen
 Library glyph instead, which closes to a full circle before it fades. Under Reduce motion the
 thumbnail and ring show their state without moving.
 
-The tray over the Library button (`DownloadsTrayView`) starts with a line: "Downloads", which
+The tray over the Library button (`DownloadsTrayView`) is a card of its own: an opaque neutral
+ground, light or dark with the sidebar, that rises and fades in as one piece. It starts with a line: "Downloads", which
 opens Library ▸ Downloads, and Clear when there is something to clear. It opens right over the
 Library button, where the sidebar player's cards rest, so the pointer never crosses the player on
 its way to a row; while it is open the player fades with the tab list and its cards don't open
 (`SidebarBottom`). It closes when the pointer leaves it: whether the pointer is on a view is asked
-of the part of it that shows (`shownPart`), never of a visible rect that can be the whole window. A row is the thumbnail,
+of the part of it that shows (`shownPart`), never of a visible rect that can be the whole window. A row (52 pt) is a 36 pt thumbnail,
 the name (truncated in the middle, never to the sidebar's edge) over one line of state: "5 MB of
-20 MB — 38 s left", "Paused — 5 MB of 20 MB", "Failed to Download" in the danger colour, or how
-long ago it finished. A running or paused download has a 3 pt bar under its two lines: the
+20 MB — 38 s left", "Paused — 5 MB of 20 MB", "Failed to Download" in the danger colour, or its size
+and how long ago it finished ("1.2 MB · 6 minutes ago"). A running or paused download has a 3 pt bar under its two lines: the
 accent over a faint track, the ink's colour while paused, a piece crossing the track when the
 server gave no size. Under the pointer a row gets a plate and the two buttons its state calls
 for (`DownloadAction.buttons`: pause or resume and cancel; try again and remove; show in Finder
 and remove), 24 pt with 11 pt glyphs, and its line shortens to the one thing that matters ("38 s
 left"). A right-click has every action (`DownloadAction.menu`) and Clear Downloads; VoiceOver
 gets them as the row's actions. The file's thumbnail over the Library button steps aside while
-the tray is open. Library ▸ Downloads rows carry the same bar, buttons and menu.
+the tray is open. Library ▸ Downloads rows carry the same line, bar, buttons and menu.
+
+A tab that only ever carried a download (a link that opens a new tab and turns out to be a file)
+closes by itself once the download has started, and so does a Little Window; the tab before it
+comes back and nothing blank is left behind (`DownloadOnlyPage`).
 
 Chromium checks a download as Chrome does (`safe-downloads.patch`): Niche picks the folder, then
 Chromium decides whether the file is safe, writes it as a `.crdownload` while it runs and finds a

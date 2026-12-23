@@ -1,18 +1,17 @@
 import AppKit
 import ObjectiveC
 
-/// Experimental: Chromium's page view lives in the pane card instead of its own child window,
-/// the way Arc and Dia host pages. One window and one Core Animation tree, so the page moves,
-/// resizes and animates with the card, and clicks and keys reach it without making another
-/// window key.
+/// Chromium's page view lives in the pane card instead of a child window of its own. One window
+/// and one Core Animation tree, so the page moves, resizes and animates with the card, and clicks
+/// and keys reach it without making another window key.
 ///
-/// CEF 156 only makes Chrome-style browsers (extensions, Chrome's DevTools) inside its own
+/// CEF only makes Chrome-style browsers (extensions, Chrome's DevTools) inside its own
 /// window, so that window stays: empty, click-through, never key, laid over the card as
 /// before so Chromium's menus, popups and layout still have the right screen position. Its
 /// page view (WebContentsViewCocoa) moves into the card's web area.
 ///
 /// On by default. Off with `defaults write com.niche.browser embedPages -bool NO` or
-/// NICHE_EMBED_PAGES=0 (pages then stay in their own child windows, as before 0.1.17).
+/// NICHE_EMBED_PAGES=0 (pages then stay in their own child windows), for comparing the two.
 enum EmbeddedPages {
     static let isEnabled: Bool = {
         if let env = ProcessInfo.processInfo.environment["NICHE_EMBED_PAGES"] { return env != "0" }

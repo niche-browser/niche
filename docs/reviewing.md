@@ -2,7 +2,7 @@
 
 What a review of a change to Niche checks, in the order to check it, and what decides whether it
 gets in. It applies to contributors' PRs and to our own work alike. The rules come from
-[CONTRIBUTING.md](../CONTRIBUTING.md), [CLAUDE.md](../CLAUDE.md) (the layers) and
+[CONTRIBUTING.md](../CONTRIBUTING.md), [architecture.md](architecture.md) (the layers) and
 [testing.md](testing.md). This page says how to check them.
 
 A review ends with one of four verdicts: **merge**, **merge with a fixup** (we push the small
@@ -21,37 +21,30 @@ below passed, which failed, and how each was checked.
   discussed before it's written; the maintainer builds CEF.
 - **No secrets** in code, fixtures or test data, and no real browsing data in `Tests/Fixtures`.
 
-## 2. Arc parity
+## 2. Design
 
-Arc is the default spec. A PR that changes something Arc has must match Arc's layout, colours,
-shortcuts, animations and hover states, at 1x and 2x.
+Niche began by matching Arc, feature by feature. That is done: [design.md](design.md) is the spec
+now, and what Niche already does is the baseline.
 
-- **Check Arc itself, not the PR's description of it.** Read what we already measured in
-  [arc-reverse-engineering.md](arc-reverse-engineering.md) and [arc-parity.md](arc-parity.md).
-  When those don't cover it, look at Arc:
-  - On screen: Arc and Niche captured on the same display at the same scale, 1x as well as 2x
-    (glyphs that match at 2x can land between pixels on a 1x external display). Animations come from recordings, frame
-    by frame, not from watching them.
-  - Inside Arc, when the state is hard to reach on screen: Arc's Swift classes keep their field
-    names (`otool -oV` on the arm64 slice lists each class's ivars), and the disassembly shows
-    which layer goes into which. That is how #234 was settled: Arc's `FolderIconView` inserts its
-    `_customIconLayer` into the front panel's layer, under the front shading.
-- **The PR shows both apps.** For anything visible, the description has Arc next to Niche (a
-  screenshot, or a clip for motion). A screenshot of Niche alone doesn't show parity. When the
-  author can't run Arc, the reviewer makes the comparison.
-- **New facts go in the docs.** What the review learned about Arc goes into
-  arc-reverse-engineering.md, with the date and how it was measured.
-- **Deviations are decided, not slipped in.** Arc isn't the only source of truth: a change that
-  does better than Arc can get in, but only as a stated deviation that the maintainer agrees to. A
-  feature Arc never had is built from Arc's parts (its rows, pills, menus, spacing, animations),
-  not from another browser's look. Some deviations are on purpose (favorites per space, the
-  hidden sidebar's wider reveal strip): before taking a PR that moves Niche back toward Arc, check
-  arc-reverse-engineering.md and the history of the lines it changes.
+- **It uses the parts there are.** Colours, type, radii, spacing, icon sizes and timings come from
+  `Design`; rows, cards, menus and dialogs from the components the rest of the app uses. A new look
+  for something that already has one is a request for changes.
+- **It reads without explanation.** The title says what a control does. A sentence under it is for a
+  question the title leaves open.
+- **It answers at once.** Hover, press and selection show in the same frame; motion follows
+  design.md's timings and stands still under Reduce motion.
+- **The PR shows before and after**, in light and dark, at 1x and 2x (a glyph that matches at 2x can
+  land between pixels on a 1x display), and a clip for motion. Judge an animation from a
+  recording, frame by frame, not from watching it.
+- **A measured number stays measured.** Some timings and sizes were measured from Arc and say so in
+  a comment; the measurements are in [arc-reverse-engineering.md](arc-reverse-engineering.md) and
+  [arc-parity.md](arc-parity.md). They can change for something better, on purpose and with the
+  comment updated, never by accident.
 
 ## 3. Native and fast
 
-Niche is AppKit and Core Animation wherever speed shows. In 0.1.18 the sidebar list, space pager,
-pane toolbar and command bar rows moved from SwiftUI to AppKit, and the time the main thread
+Niche is AppKit and Core Animation wherever speed shows. When the sidebar list, space pager,
+pane toolbar and command bar rows moved from SwiftUI to AppKit, the time the main thread
 spent on six space swipes went from about 1900 ms to 440 ms. Keep it that way.
 
 - **AppKit for anything repeated, scrolled or animated:** sidebar rows, lists, toolbars, glyphs,
@@ -78,7 +71,7 @@ spent on six space swipes went from about 1900 ms to 440 ms. Keep it that way.
 
 ## 4. Code
 
-- **Layers ([CLAUDE.md](../CLAUDE.md)).** Decisions with no window or page go in NicheCore with a
+- **Layers ([architecture.md](architecture.md)).** Decisions with no window or page go in NicheCore with a
   test; a type that needs AppKit for part of its job is split; a decoder reads only its own
   file; NicheCore never imports AppKit (lint: `core-platform-import`). A PR that touches one of
   the "known exceptions" may move that piece; it doesn't have to.
@@ -124,13 +117,13 @@ spent on six space swipes went from about 1900 ms to 440 ms. Keep it that way.
   isn't enough.
 - **Build it and look at it** (`scripts/build.sh`, a test copy with its own `NICHE_DATA_DIR`).
   Check the change itself, the states around it (open and closed, hover, selected, light and
-  dark, 1x and 2x), and Arc next to it. Tests passing is not validation.
+  dark, 1x and 2x). Tests passing is not validation.
 - **Scenarios** for anything touching tabs, windows, the sidebar store or start-up:
   `scripts/scenario.sh <name>` on a release build.
 
 ## 7. Docs and follow-through
 
-- New behaviour is described where people look: `docs/` for developers, the README for users, arc-parity.md when a parity gap closes.
+- New behaviour is described where people look: `docs/` for developers, the README for users.
 - A UI change shows a before and after screenshot in the PR.
 - When it merges: squash-merge with the author kept as author, reply on the PR (and the issue)
   saying what got in and any fixup we made, and credit the author by name in the release notes

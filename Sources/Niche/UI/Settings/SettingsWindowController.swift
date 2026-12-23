@@ -76,6 +76,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 @Observable
 final class SettingsNavigation {
     private(set) var pane: SettingsPane = .general
+    /// What the sidebar's search field holds; the rows it finds stand in for the panes.
+    var query = ""
     /// The window is on screen: panes that refresh (Performance) stop while it is closed or covered.
     var isOpen = false
     /// Counts each time Settings is brought up: panes showing what changed elsewhere (a profile's
@@ -83,7 +85,32 @@ final class SettingsNavigation {
     private(set) var shown = 0
     func didShow() { shown += 1 }
 
-    func show(_ p: SettingsPane) { pane = p }
+    /// The row a search led to, lit until the eye has found it. `SettingsCardPane` scrolls to it.
+    private(set) var lit: String?
+    @ObservationIgnored private var litTask: Task<Void, Never>?
+    /// How long the row stays lit.
+    private static let glow: Duration = .seconds(1.4)
+
+    func show(_ p: SettingsPane) {
+        litTask?.cancel()
+        lit = nil
+        pane = p
+    }
+
+    func reveal(_ entry: SettingsIndex.Entry) {
+        guard let p = SettingsPane(rawValue: entry.pane) else { return }
+        show(p)
+        // The pane's own name has no row of its own to light.
+        guard entry.title != p.title else { return }
+        litTask = Task { [weak self] in
+            // A turn later, so a second search for the same row lights it again.
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            self?.lit = entry.title
+            try? await Task.sleep(for: Self.glow)
+            if !Task.isCancelled { self?.lit = nil }
+        }
+    }
 }
 
 /// The Settings window: a full-height source-list sidebar in an NSSplitViewController and the
@@ -94,6 +121,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private let nav = SettingsNavigation()
 
     func show(_ pane: SettingsPane) { nav.show(pane) }
+    func reveal(_ entry: SettingsIndex.Entry) { nav.reveal(entry) }
+    func search(_ text: String) { nav.query = text }
     func didShow() {
         nav.didShow()
         // No field starts with the keyboard: a search field holding it looked stuck in focus.
@@ -205,56 +234,111 @@ struct SettingsToolbarRow: View {
     }
 }
 
-/// The source list: panes in three quiet groups. The selected row is a soft neutral plate,
-/// not a saturated fill, so the pane's content stays the loudest thing in the window.
+/// The source list: a search field, then the panes in three quiet groups, or the rows a search
+/// finds. The selected row is a soft neutral plate, not a saturated fill, so the pane's content
+/// stays the loudest thing in the window.
 struct SettingsSidebar: View {
     let nav: SettingsNavigation
+    @State private var picked = 0
+    @FocusState private var searching: Bool
+    /// The field's distance from the window's title strip.
+    private static let top: CGFloat = 4
+    /// What fits under the field without scrolling at the window's smallest size.
+    private static let mostResults = 9
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            ForEach(SettingsPane.Group.allCases, id: \.self) { group in
-                VStack(alignment: .leading, spacing: Design.Space.xxs) {
-                    Text(group.rawValue)
-                        .font(Design.Font.ui(.caption, .semibold))
-                        .foregroundStyle(.tertiary)
-                        .padding(.leading, SettingsMetrics.fieldInset)
-                        .padding(.bottom, Design.Space.xs)
-                    ForEach(group.panes) { row($0) }
-                }
-            }
+        @Bindable var nav = nav
+        let found = SettingsIndex.search(nav.query, limit: Self.mostResults)
+        VStack(alignment: .leading, spacing: Design.Space.xl) {
+            SettingsSearchField(text: $nav.query, focused: $searching)
+                .onSubmit { open(found) }
+                .onKeyPress(.downArrow) { move(1, in: found) }
+                .onKeyPress(.upArrow) { move(-1, in: found) }
+                .onChange(of: nav.query) { picked = 0 }
+                .background(Button("") { searching = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true))
+            if nav.query.trimmingCharacters(in: .whitespaces).isEmpty { panes } else { results(found) }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 52)
+        .padding(.horizontal, SettingsMetrics.fieldInset)
+        .padding(.top, Self.top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func row(_ p: SettingsPane) -> some View {
-        SettingsSidebarRow(pane: p, selected: nav.pane == p || nav.pane.parent == p) { nav.show(p) }
+    private var panes: some View {
+        ForEach(SettingsPane.Group.allCases, id: \.self) { group in
+            VStack(alignment: .leading, spacing: Design.Space.xxs) {
+                Text(group.rawValue)
+                    .font(Design.Font.ui(.caption, .semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.leading, SettingsMetrics.fieldInset)
+                    .padding(.bottom, Design.Space.xs)
+                ForEach(group.panes) { p in
+                    SettingsSidebarRow(symbol: p.symbol, title: p.title, selected: nav.pane == p || nav.pane.parent == p) { nav.show(p) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func results(_ found: [SettingsIndex.Entry]) -> some View {
+        if found.isEmpty {
+            Text("No settings match").font(Design.Font.detail).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity).padding(.top, Design.Space.l)
+        } else {
+            VStack(alignment: .leading, spacing: Design.Space.xxs) {
+                ForEach(Array(found.enumerated()), id: \.element.id) { i, entry in
+                    let pane = SettingsPane(rawValue: entry.pane)
+                    SettingsSidebarRow(symbol: pane?.symbol ?? "gearshape", title: entry.title,
+                                       detail: pane.flatMap { $0.title == entry.title ? nil : $0.title }, selected: i == picked) {
+                        picked = i
+                        nav.reveal(entry)
+                    }
+                }
+            }
+        }
+    }
+
+    private func move(_ by: Int, in found: [SettingsIndex.Entry]) -> KeyPress.Result {
+        guard !found.isEmpty else { return .ignored }
+        picked = min(max(picked + by, 0), found.count - 1)
+        nav.reveal(found[picked])
+        return .handled
+    }
+
+    private func open(_ found: [SettingsIndex.Entry]) {
+        guard found.indices.contains(picked) else { return }
+        nav.reveal(found[picked])
     }
 }
 
 private struct SettingsSidebarRow: View {
-    let pane: SettingsPane
+    let symbol: String
+    let title: String
+    /// A search result's pane.
+    var detail: String?
     let selected: Bool
     let action: () -> Void
     @State private var hovered = false
+    private static let height: CGFloat = 32
+    private static let resultHeight: CGFloat = 42
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: pane.symbol)
+                Image(systemName: symbol)
                     .font(.system(size: Design.Icon.regular, weight: .medium))
                     .frame(width: Design.Icon.large, height: Design.Icon.large)
                     .foregroundStyle(selected ? Design.accent : Color.secondary)
-                Text(pane.title)
-                    .font(Design.Font.ui(.body, selected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(Design.Font.ui(.body, selected ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                    if let detail { Text(detail).font(Design.Font.caption).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.leading, 10)
-            .frame(height: 32)
+            .frame(height: detail == nil ? Self.height : Self.resultHeight)
             .background(RoundedRectangle(cornerRadius: Design.Radius.row, style: .continuous)
                 .fill(selected ? Design.rowSelected : (hovered ? Design.rowHover : .clear)))
             .contentShape(Rectangle())
@@ -291,5 +375,6 @@ struct SettingsContent: View {
         .ignoresSafeArea(.container, edges: .top)
         .buttonStyle(.settings)
         .tint(Design.accent)
+        .environment(nav)
     }
 }

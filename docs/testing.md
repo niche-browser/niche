@@ -30,7 +30,7 @@ Commands for each piece are in [development.md](development.md#tests).
    hash of each such test (`scripts/promises.py`, run by `scripts/test.sh` and by a hook before
    every `git push`). Changing, renaming or deleting one fails until `scripts/promises.py --update`;
    do that only when the issue's behaviour is meant to change, say why in the commit and tell the
-   reporter. 0.1.30 rewrote the #155 test together with the change that broke it, and nothing
+   reporter. An early change (#170, #171) rewrote the #155 test together with the change that broke it, and nothing
    failed until the reporter wrote back.
    What no test can pin yet is a manual check in [release-checklist.md](release-checklist.md).
 
@@ -41,7 +41,7 @@ Commands for each piece are in [development.md](development.md#tests).
 | L0 static | `scripts/lint.py`: the bug classes below as rules | `scripts/test.sh` | every PR |
 | L1 unit | `Packages/NicheCore`: pure types, `swift test` | `scripts/test.sh` | every PR |
 | L2 contract | production files compiled against fakes: browser manager, store and importers on a manual clock, policies | `scripts/test-*.sh` | every PR |
-| L3 component | Arc-specified views drawn from the running app and compared with `Tests/Snapshots` | `component-snapshots` scenario | nightly |
+| L3 component | measured views drawn from the running app and compared with `Tests/Snapshots` | `component-snapshots` scenario | nightly |
 | L4 scenario | the real app driven through a journey, invariants only | `scripts/scenario.sh` | one per PR, all nightly |
 | L4 update | the latest release's profile opened by this build | `scripts/update-from-release.sh` | every PR and every release, blocking |
 | L5 human | the sidebar blur, fullscreen Spaces, GPU, real sites | the PR description | each PR, release |
@@ -97,7 +97,7 @@ a finding fails, and when one loses a finding the baseline comes down
   `observeChanges(of:apply:)`. A struct copied out before the closure is never tracked.
 - `importer-without-fixture`: an `…Importer` with no profile under `Tests/Fixtures`.
 - `core-platform-import`: `Packages/NicheCore` importing AppKit, Cocoa, SwiftUI, UIKit or NicheCEF
-  ([CLAUDE.md](../CLAUDE.md) has the layers).
+  ([architecture.md](architecture.md) has the layers).
 - `perf-no-network`: networking under either Perf folder. The performance recorder never sends
   anything ([performance.md](performance.md)).
 - `design-literal`: a literal colour, font size, corner radius or animation time in a view
@@ -119,7 +119,7 @@ one. Every launch checks the sidebar and logs a fault for each broken link.
     scripts/scenario.sh all             # every one, about 6 minutes
 
 A scenario (`Tests/Scenarios/*.scenario`) is a list of `niche://` commands plus a few
-directives (`wait`, `repeat`, `budget`, `helpers`, `relaunch`, `upgrade`, `expect-log`, `snapshot`, `seed`, `env`,
+directives (`wait`, `repeat`, `budget`, `idle`, `helpers`, `relaunch`, `upgrade`, `expect-log`, `snapshot`, `seed`, `env`,
 `arg`, `extension`, `home`; the header of `scripts/scenario.sh` lists them). It runs `build/Niche.app` on a throwaway data
 folder, behind your windows (`NICHE_TEST_BACKGROUND`), with the fixture pages served from
 127.0.0.1. Logs, hitch log and snapshots land in `build/scenarios/<name>/`. Adding a journey
@@ -153,7 +153,7 @@ pixels fails, with a red diff image next to the new snapshot.
 
 A reference is Niche's own drawing, so it can only be as right as Niche was when it was recorded.
 Before recording one again (`NICHE_SNAPSHOT_RECORD=1 scripts/scenario.sh component-snapshots`),
-compare that view with Arc 1:1 on screen, and put both in the PR.
+look at that view in the running app at 1x and 2x, and put the old and the new drawing in the PR.
 
 ## Nightly
 

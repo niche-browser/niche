@@ -9,17 +9,15 @@ struct AppearancePane: View {
         @Bindable var store = store
         SettingsCardPane {
             VStack(alignment: .leading, spacing: 0) {
-                SettingsHeader("Tabs")
+                SettingsHeader("Tabs").settingsAnchor("Tabs")
                 WindowLayoutPicker(layout: store.settings.windowLayout) { store.settings.windowLayout = $0 }
-                SettingsFootnote(store.settings.tabsOnTop
-                                 ? "The sidebar still comes with ⌘S, with the Library, your spaces and your folders in it."
-                                 : "Tabs on top puts a tab strip, the address and your bookmarks across the top of the window.")
+                if store.settings.tabsOnTop { SettingsFootnote("⌘S still brings the sidebar, with your spaces, folders and Library.") }
             }
             .padding(.bottom, Design.Space.section)
             SettingsSection(title: "Window") {
                 if store.settings.tabsOnTop {
                     SettingsToggleRow(title: "Show the bookmarks bar",
-                                      detail: "The space’s pinned tabs and folders in a bar under the address.",
+                                      detail: "The space’s pinned tabs and folders",
                                       isOn: $store.settings.showBookmarksBar)
                 } else {
                     SettingsToggleRow(title: "Show the toolbar above the page", isOn: $store.settings.showToolbar)
@@ -27,9 +25,7 @@ struct AppearancePane: View {
                 SettingsCardDivider()
                 SettingsToggleRow(title: "Pages fill the window edge to edge", isOn: $store.settings.edgeToEdgeContent)
                 SettingsCardDivider()
-                SettingsToggleRow(title: "Show the space header with one space",
-                                  detail: "Off hides the space’s name and icon while you have a single space.",
-                                  isOn: $store.settings.showSpaceHeaderOnSingleSpace)
+                SettingsToggleRow(title: "Show the space’s name when there is only one", isOn: $store.settings.showSpaceHeaderOnSingleSpace)
             }
             AppIconSection().padding(.bottom, Design.Space.section)
             SettingsSection(title: "Feedback") {

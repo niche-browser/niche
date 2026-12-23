@@ -17,8 +17,9 @@ Notes for working on the code. How to send a change is in
 `just build debug` runs `scripts/build.sh debug`. CI calls the scripts directly, and so can
 you.
 
-Requirements: macOS 14+ on Apple silicon, Xcode 16+, CMake (`brew install cmake`), about
-1 GB of disk for CEF and the build products.
+Requirements: macOS 14+ on Apple silicon, Xcode 16+, CMake (`brew install cmake`) and
+[rustup](https://rustup.rs) for the filter engine. `scripts/build.sh` builds for this Mac;
+releases are universal (`NICHE_UNIVERSAL=1`, see [release.md](release.md)).
 
 `scripts/fetch-cef.sh` pins the CEF version and downloads it into `vendor/cef` (not
 committed). It fetches Niche's own CEF build, made by `scripts/build-cef.sh` with H.264/AAC
@@ -30,19 +31,20 @@ issue when a newer stable CEF is out; `scripts/update-cef.sh` moves the pin.
 
 - `Sources/Niche` — the app: `App` (delegate, key bindings), `Services` (sidebar store,
   persistence, import, updates, extensions, live folders), `UI` (sidebar, command bar, split
-  view, windows, settings, onboarding)
+  view, windows, settings, onboarding), `Perf` (the recorder, [performance.md](performance.md))
 - `Sources/NicheCEF` — Objective-C++ bridge between Swift and CEF
 - `Sources/NicheHelper` — Chromium subprocess executable
+- `Sources/NicheShields` — Rust: the filter engine ([shields.md](shields.md))
 - `Sources/Niche/Services/WebKit` — the WebKit page that DRM services open in
   ([protected-media.md](protected-media.md))
 - `Packages/NicheCore` — models and decisions with no AppKit or Chromium (the sidebar model,
   settings and the other data-folder files, Air Traffic Control, live folder data, key chords,
   space themes, Arc theme import, the favorites grid), visible in every `Sources/Niche` file.
-  The layer rules are in [CLAUDE.md](../CLAUDE.md)
+  The layer rules are in [architecture.md](architecture.md)
 - `Tests/` — the harnesses that compile production files against fakes, and the smoke test
 - `resources/` — app icon, brand PNGs, licence notices, the list of filter lists Shields is built from (`shields/lists.json`)
-- `scripts/` — build, release, CEF and test tooling; `scripts/clips` records release clips
-- `docs/arc-reverse-engineering.md` — what was learned from Arc and how
+- `scripts/` — build, release, CEF and test tooling
+- `docs/arc-reverse-engineering.md` — measurements of Arc that some of Niche's numbers come from
 - `docs/release.md` — signing, notarization and the release workflow
 - `vendor/cef` — CEF binary distribution (fetched, not committed)
 
@@ -85,8 +87,8 @@ to Markdown or `docs/` alone runs nothing.
 - `Packages/NicheCore` (`swift test --package-path Packages/NicheCore`): a package of its own, so
   its tests build without `vendor/cef`. Code that decides something without a window or a
   page belongs here, with a test: a layout rule, a mapping from Arc's or Chromium's files,
-  a policy. Expected values for anything copied from Arc come from Arc's measurements in
-  `docs/arc-reverse-engineering.md`; fixtures hold Arc's own JSON, trimmed to what is read.
+  a policy. An expected value that was measured rather than chosen says where it was measured
+  (`docs/arc-reverse-engineering.md`); fixtures hold Arc's own JSON, trimmed to what is read.
   `Fixtures/Model` holds data-folder files, current and older shapes, each with what Niche
   saved after loading it (recorded before the model moved here, #51).
 - `Tests/test-browser-manager.sh`, `scripts/test-floating-sidebar.sh`,
@@ -174,10 +176,16 @@ Measure them with `sample <pid> 6 1` and compare the main thread's busy time bet
 Tidy Tabs needs Apple Intelligence. `NICHE_TIDY_FAKE_MODEL=1` stands in a model that groups by
 site (after a 1.6 s pause), so a test instance on any Mac shows the button, the squiggle and the
 groups, Tidy Tab Titles names a pinned tab after its title's first part and Tidy Downloads tidies a
-download's file name by hand; `NICHE_TIDY_FAKE_MODEL=off` (or `preparing`, `ineligible`) shows Settings ▸ Max as a Mac
+download's file name by hand; `NICHE_TIDY_FAKE_MODEL=off` (or `preparing`, `ineligible`) shows Settings ▸ Intelligence as a Mac
 without Apple Intelligence would. `niche://debug?tidy=1` runs Tidy on the window's space without
 hovering the divider, `niche://debug?undoTidy=1` is ⌘Z's undo and `niche://debug?settingsPane=max`
-opens Settings on a pane.
+opens Settings on a pane (`max` is Intelligence). `settingsSearch=<text>` types in its search
+field and `settingsFind=<words>` opens the best match and lights its row; in a background test copy
+the window opens without taking the keyboard.
+
+Bars and windows: `barColor=<label>` logs the page bar's colour (`bar[<label>] #RRGGBB`), and
+`littles=<label>` each Little Window as `framed` (its page in its own frame, the window in front),
+`behind` a browser window, or `adrift` with what is out of place.
 
 Downloads and privacy: `downloads=1|0` opens the downloads tray, `downloadsHover=<row>` shows a
 row's buttons as the pointer would (0 is the top row, -1 none), `downloadAction=<DownloadAction>&row=<n>`
@@ -188,7 +196,7 @@ or not: every page is recorded), and
 `privacyRule=<choice>&party=<id>`, `privacyProtection=off|on` and
 `privacyMode=off|basic|optimal|complete` do what its buttons and its filtering slider do
 ([privacy.md](privacy.md)); `filteringMode=basic|optimal|complete` is Settings ▸ Privacy's slider
-for every site and `shieldsExtra=<id>&on=1|0` a switch of its "More lists". `shields=<label>&url=…&page=…&type=script` logs what the filter engine
+for every site and `shieldsExtra=<id>&on=1|0` a switch of "More lists" (Filter lists ▸ Manage…). `shields=<label>&url=…&page=…&type=script` logs what the filter engine
 says about a request, and without `url` how much is loaded ([shields.md](shields.md)). A test
 instance takes its filter lists from `NICHE_SHIELDS_SOURCE` (a `file://` folder, or `off`), never
 the network. A test site with third parties is the run's own server under other
@@ -222,11 +230,22 @@ layer-backed views rebuilt from the store when it changes, a swipe moves the pag
 and the window tint (`PagedGradientView`) in Core Animation, and SwiftUI keeps the favorites,
 space header, top bar and dock.
 
-Pages are embedded in their pane cards (`EmbeddedPages.swift`): Chromium's page views move
-from their Chrome window into the card, like Arc and Dia, and the Chrome window stays behind
-empty, click-through and never key. Pages go back into their window while DevTools is open.
+Pages are embedded in their pane cards (`EmbeddedPages.swift`), in browser windows and
+Little Windows (a Peek is one) alike: Chromium's page views move from their Chrome window into the card, and the Chrome
+window stays behind empty, click-through and never key. A page laid over a window instead of in it
+could end up above the window's own frame, which hid a Little Window's traffic lights and took its
+clicks. Pages go back into their window while DevTools is open.
 `NICHE_EMBED_PAGES=0` (or `defaults write com.niche.browser embedPages -bool NO`) keeps pages in
-their own child windows, the hosting before 0.1.17, for comparing the two.
+their own child windows, for comparing the two.
+
+A page's Chrome window is made 10 pt wide. A tab opened in the background is given the size of the
+page in front as it is made (`BrowserManager.sizeNewPage`), so sites lay themselves out once and for
+the right width. A Little Window's DevTools never dock: they float (`FloatingDevTools`), as a tab's
+do once undocked.
+
+A hidden Chrome window must have nothing to do. Anything Chromium shows in it (a pinned extension's
+button in its toolbar, say) lays it out again on every frame, for every open page, and the main
+thread is Chromium's UI thread too: pages stop answering. The `idle-cost` scenario watches for it.
 
 ### Cleaning up after test copies
 
@@ -279,6 +298,5 @@ all of them: `resources/brand/*.png` (used by `BrandMark`), the App Icon choices
 
 `scripts/release.sh` builds, signs with a Developer ID, notarizes, and packages a DMG and
 zip into `build/dist`. Pushing a `v*` tag runs the same through GitHub Actions and
-publishes a release. Releases with UI changes get short clips on the release notes first
-(`scripts/clips`, `.claude/skills/release-clips`). See [release.md](release.md) for the
+publishes a release. See [release.md](release.md) for the
 one-time certificate setup.

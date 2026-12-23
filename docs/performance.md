@@ -1,3 +1,17 @@
+# Performance
+
+The main thread is also Chromium's browser UI thread: whatever holds it holds every page's input
+and scrolling. Three rules follow.
+
+- **Nothing runs while nothing changes.** An idle Niche costs next to nothing; the `idle-cost`
+  scenario leaves a window alone and fails above its CPU budget. It exists because a pinned
+  extension's button in the hidden Chrome window behind each page made Chromium lay that window out
+  on every frame, 27 % of a core with nobody at the Mac (2.6 % without it, Dec 2026). A hidden
+  window, a hidden panel or an ended animation keeps no timer, display link or layout going.
+- **The main thread never waits** on disk, the network or a Chromium round trip.
+- **Measure in a release build**, against the last release on the same Mac at the same time:
+  `scripts/scenario.sh idle-cost`, `fifty-tabs`, `sleep-tabs`, and the recorder below for real use.
+
 # Performance recorder
 
 Niche records its own performance on the Mac it runs on (GitHub #91): main-thread stalls with

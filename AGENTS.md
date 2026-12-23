@@ -32,7 +32,7 @@ English.
 - Speed, hangs and the perf budgets: docs/performance.md.
 - What is blocked, the privacy panel and what it can't see: docs/privacy.md.
 - The filter engine, its lists and the daily packs: docs/shields.md.
-- Arc behaviour Niche follows, and how it was measured: docs/arc-parity.md,
+- Where a size or timing measured from Arc came from (a record, not a spec): docs/arc-parity.md,
   docs/arc-reverse-engineering.md.
 - Releases, signing, the CEF pin: docs/release.md and docs/release-checklist.md.
 - Logo and icons: brand/README.md; regenerate with `swift scripts/make-brand.swift`.

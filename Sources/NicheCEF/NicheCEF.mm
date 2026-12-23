@@ -545,6 +545,48 @@ static void HideDownloadBubble(CefRefPtr<CefRequestContext> context) {
     }
 }
 
+/// Chromium pins an extension to its own toolbar when it is installed. Every page carries that
+/// toolbar, hidden (NicheChromeViewDelegate), and a hidden toolbar with a pinned button never
+/// settles: BrowserView lays it out empty, CEF (CefViewView::Layout) sizes it back to what it
+/// prefers, the button's container (views::AnimatingLayoutManager) animates between the two, and
+/// each step asks for another layout. That was the whole toolbar laid out on every display frame
+/// for as long as a page was on screen: 25-30 % of a core on the thread that takes clicks and
+/// scrolls (Dec 2026), with Chromium's bubbles re-anchored at each pass. Niche's pins are its own
+/// (ExtensionStore.pinned), so Chromium's list stays empty.
+static const char kChromiumPinnedExtensions[] = "extensions.pinned_extensions";
+
+static void UnpinChromiumToolbar(CefRefPtr<CefRequestContext> context) {
+    CefRefPtr<CefValue> pinned = context->GetPreference(kChromiumPinnedExtensions);
+    if (!pinned || pinned->GetType() != VTYPE_LIST || pinned->GetList()->GetSize() == 0) return;
+    CefRefPtr<CefValue> none = CefValue::Create();
+    none->SetList(CefListValue::Create());
+    CefString error;
+    if (!context->SetPreference(kChromiumPinnedExtensions, none, error)) {
+        NSLog(@"NicheCEF: %s: %s", kChromiumPinnedExtensions, error.ToString().c_str());
+    }
+}
+
+/// An install pins again: emptied once Chromium has finished telling its observers.
+class PinnedExtensionsObserver : public CefPreferenceObserver {
+public:
+    explicit PinnedExtensionsObserver(CefRefPtr<CefRequestContext> context) : context_(context) {}
+    void OnPreferenceChanged(const CefString& name) override {
+        CefRefPtr<CefRequestContext> context = context_;
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!g_quitting) UnpinChromiumToolbar(context); });
+    }
+private:
+    CefRefPtr<CefRequestContext> context_;
+    IMPLEMENT_REFCOUNTING(PinnedExtensionsObserver);
+};
+static std::vector<CefRefPtr<CefRegistration>> g_pinnedExtensionsObservers;
+
+static void KeepChromiumToolbarUnpinned(CefRefPtr<CefRequestContext> context) {
+    UnpinChromiumToolbar(context);
+    if (CefRefPtr<CefRegistration> r = context->AddPreferenceObserver(kChromiumPinnedExtensions, new PinnedExtensionsObserver(context))) {
+        g_pinnedExtensionsObservers.push_back(r);
+    }
+}
+
 /// Chromium's Safe Browsing stays off: nothing leaves the Mac. With Chrome's download checks on
 /// (safe-downloads.patch) it sent each checked download (its address, the pages before it, its
 /// hash and size) to sb-ssl.google.com, key or no key (seen in a net log, 22 Nov 2026). Dangerous
@@ -718,6 +760,7 @@ public:
         if (!path_) { g_incognitoReady = true; return; }
         ClearSilentNotificationBlocks(context);
         ObserveExtensionSettings(context);
+        KeepChromiumToolbarUnpinned(context);
         if (!g_readyProfiles) g_readyProfiles = [NSMutableSet set];
         [g_readyProfiles addObject:path_];
         NSArray<NicheBrowser*>* waiting = [g_waitingForProfile[path_] copy];
@@ -893,6 +936,7 @@ public:
         ApplyProfilePreferences(CefRequestContext::GetGlobalContext(), niche_blocker::DefaultProfile());
         ClearSilentNotificationBlocks(CefRequestContext::GetGlobalContext());
         ObserveExtensionSettings(CefRequestContext::GetGlobalContext());
+        KeepChromiumToolbarUnpinned(CefRequestContext::GetGlobalContext());
         ObserveSecureDNS();
         g_contextInitialized = true;
         NotifySecureDNS();
@@ -1093,7 +1137,10 @@ public:
         if (!frame->IsMain()) return;
         NicheDevToolsLog(@"OnLoadEnd %s", frame->GetURL().ToString().c_str());
         if (host_) Prepare(browser, frame);
-        else if (NicheBrowser* o = owner_; o && IsFrontend(frame->GetURL().ToString())) [o runDevToolsAction];
+        else if (NicheBrowser* o = owner_; o && IsFrontend(frame->GetURL().ToString())) {
+            [o runDevToolsAction];
+            [o.delegate browser:o devToolsDocked:NO];
+        }
     }
 
     static bool IsFrontend(const std::string& url) {
@@ -1829,7 +1876,8 @@ public:
                                bool* use_default_window) override {
         NicheBrowser* o = owner_;
         if (!o) return;
-        client = new DevToolsClient(NSZeroRect, o, o.containerView);
+        BOOL floats = [o.delegate respondsToSelector:@selector(browserFloatsDevTools:)] && [o.delegate browserFloatsDevTools:o];
+        client = new DevToolsClient(NSZeroRect, o, floats ? nil : o.containerView);
         *use_default_window = false;
     }
 
@@ -1975,7 +2023,10 @@ public:
             // black). The body and the root come last whatever their place in that list: their colour
             // is the canvas behind everything, and a section stacked below the body's own box still
             // paints over it. A page with nothing there falls back to its theme-color, then its body.
-            "(function(send){function probe(){try{var c='';"
+            // Again once a scroll settles (a dark hero left behind, a header turned solid) and after a
+            // click (a web app's next page, its theme switch); only a new colour is sent, and a page
+            // left alone runs nothing.
+            "(function(send){var sent='',at=0,timer=0;function probe(always){try{var c='';"
             "try{var es=document.elementsFromPoint(Math.max(1,innerWidth/2),2);for(var k=0;k<es.length&&!c;k++){"
             "if(es[k]===document.body||es[k]===document.documentElement)continue;"
             "var t=getComputedStyle(es[k]);var bc=t.backgroundColor;"
@@ -1985,9 +2036,14 @@ public:
             "if(!c&&document.body){var b=getComputedStyle(document.body).backgroundColor;if(b&&b!=='rgba(0, 0, 0, 0)'&&b!=='transparent'){c=b;}}"
             "if(!c){var h=getComputedStyle(document.documentElement).backgroundColor;if(h&&h!=='rgba(0, 0, 0, 0)'&&h!=='transparent'){c=h;}}"
             "if(!c){c='rgb(255, 255, 255)';}"
-            "var d=document.createElement('div');d.style.color=c;document.body.appendChild(d);"
-            "var rgb=getComputedStyle(d).color;d.remove();send('theme:'+rgb);}catch(e){}}"
-            "probe();setTimeout(probe,1500);})");
+            // A meta's colour can be a name or a hex: the page's own parser reads it. A computed one is rgb already.
+            "if(c.indexOf('rgb')!==0){var d=document.createElement('div');d.style.color=c;document.body.appendChild(d);"
+            "c=getComputedStyle(d).color;d.remove();}"
+            "if(always||c!==sent){sent=c;send('theme:'+c);}}catch(e){}}"
+            "function settle(){var left=120-(Date.now()-at);if(left>0){timer=setTimeout(settle,left);}else{timer=0;probe();}}"
+            "addEventListener('scroll',function(){at=Date.now();if(!timer)timer=setTimeout(settle,120);},{passive:true,capture:true});"
+            "addEventListener('click',function(){setTimeout(probe,350);setTimeout(probe,1200);},{passive:true,capture:true});"
+            "probe(true);setTimeout(function(){probe(true);},1500);})");
         RunPageScript(frame, "bg", kBackgroundProbe);
     }
 
@@ -2075,6 +2131,11 @@ public:
 
     // Display -------------------------------------------------------------
 
+    // window.moveTo and resizeTo, which sign-in pages call on the window they think is theirs.
+    // The shell places page windows: moved by the page, one left the window it belongs to, and
+    // Chromium's menus opened away from the page. Document Picture in Picture has its own window.
+    bool OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect& new_bounds) override { return !ownerless_; }
+
     void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override {
         if (!frame->IsMain()) return;
         NicheBrowser* o = owner_;
@@ -2138,7 +2199,9 @@ public:
             record.target = args->GetString(1).ToString();
             const std::string danger = args->GetString(2).ToString(), insecure = args->GetString(3).ToString();
             // "silent": Chrome dropped it; it arrives blocked ("Insecure download blocked"), nothing to keep.
-            record.danger = !danger.empty() ? danger : (!insecure.empty() ? "insecure" : "");
+            // Over http says more than the kind of file it is, which alone is kept without asking
+            // (DownloadSafetyPolicy.shouldAutoKeep): a .dmg from an http site went through unseen.
+            record.danger = !insecure.empty() && (danger.empty() || danger == "file") ? "insecure" : danger;
             record.blocked = args->GetBool(4);
             return true;
         }
@@ -3722,6 +3785,7 @@ static void NicheForEachReadyContext(const std::string& profile, void (^apply)(C
     g_incognitoContext = nullptr;
     g_profileContexts.clear();
     g_extensionSettingsObservers.clear();
+    g_pinnedExtensionsObservers.clear();
     g_secureDNSObservers.clear();
     g_waitingForProfile = nil;
     CefShutdown();

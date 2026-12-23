@@ -294,16 +294,16 @@ final class PaneToolbarView: NSView {
         return b
     }
 
-    /// A bar's fade to its page's colour: Arc's took 14-16 frames at 100 fps (GitHub #84).
-    private static let barFade: TimeInterval = 0.18
+    /// A bar's fade to its page's colour (GitHub #84).
+    private static let barFade: TimeInterval = Design.Motion.standard
 
     private func apply(old: Model) {
         let m = model
-        // A tab's bar fades to the colour its page reports, like Arc's (white to the page's colour over
-        // 14-16 frames at 100 fps, ease in and out, measured for GitHub #84). A tab switch is instant.
+        // A tab's bar fades to the colour its page reports, glyphs and address with it: the ink turned
+        // from white to black at once over a bar still dark. A tab switch is instant.
         if m.kind == .normal, old.kind == .normal, m.tabID != nil, m.tabID == old.tabID, m.fill != old.fill, let layer {
-            let fade = CABasicAnimation(keyPath: "backgroundColor")
-            fade.fromValue = layer.presentation()?.backgroundColor ?? old.fill.cgColor
+            let fade = CATransition()
+            fade.type = .fade
             fade.duration = Self.barFade
             fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             layer.add(fade, forKey: "barFade")

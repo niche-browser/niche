@@ -188,7 +188,7 @@ struct PerfInsightTests {
         #expect(r.insights[6].title == "1 page stopped (“Aw, Snap!”)")
         #expect(r.insights[11].detail.hasPrefix("1.0 GB free"))
         #expect(r.insights[12].title == "Niche uses 9.0 GB of memory")
-        #expect(r.insights[12].detail.contains("Settings ▸ Tabs ▸ Tab Cleanup"))
+        #expect(r.insights[12].detail.contains("Settings ▸ Tabs & Spaces ▸ Unused tabs"))
     }
 
     @Test func aFewStallsInALongSessionAreNotFrequent() {

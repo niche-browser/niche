@@ -124,6 +124,8 @@ enum BrowserManagerLifecycleTests {
         await playerMediaSessionCase()
         pageColoursCase()
         extensionPageRetryCase()
+        downloadOnlyTabCase()
+        backgroundPageSizeCase()
         await sleepCase("malformed or missing replies cannot authorize sleeping", reply: nil) { _, _ in }
         await pageProbeCase()
         await pageEngineCase()
@@ -1285,6 +1287,54 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    /// A tab opened in the background loads at the size it will be shown at. Its Chrome window starts
+    /// at 10 x 38: sites laid themselves out for that, and a player taking the focus scrolled there.
+    @MainActor
+    private static func backgroundPageSizeCase() {
+        let store = SidebarStore()
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: container, clock: ManualScheduler())
+        func tinyWindow() -> NSWindow {
+            NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 38), styleMask: .borderless, backing: .buffered, defer: true)
+        }
+        let first = store.createTab(url: "https://example.test/").id
+        let shown = manager.ensureRuntime(for: first)!
+        shown.browser.hostWindow = tinyWindow()
+        manager.browser(shown.browser, didCreateHostWindow: shown.browser.hostWindow!)
+        expect(shown.browser.hostWindow!.frame.size == container.bounds.size, "with no page in front a new page gets the page area's size")
+        manager.show(first, focus: false)
+        shown.browser.hostWindow!.setFrame(NSRect(x: 40, y: 50, width: 900, height: 700), display: false)
+        let behind = manager.ensureRuntime(for: store.createTab(url: "https://example.test/watch").id)!
+        behind.browser.hostWindow = tinyWindow()
+        manager.browser(behind.browser, didCreateHostWindow: behind.browser.hostWindow!)
+        expect(behind.browser.hostWindow!.frame == NSRect(x: 40, y: 50, width: 900, height: 700), "a background page is as large as the one in front")
+        behind.browser.hostWindow!.setFrame(NSRect(x: 0, y: 0, width: 500, height: 400), display: false)
+        manager.browser(behind.browser, didCreateHostWindow: behind.browser.hostWindow!)
+        expect(behind.browser.hostWindow!.frame.width == 500, "a page that has a size keeps it")
+        manager.closeAll()
+    }
+
+    /// A link that opened a tab and turned out to be a file: the window hears that nothing was ever
+    /// shown there, and closes it (DownloadOnlyPage). A download from a page says nothing of the kind.
+    @MainActor
+    private static func downloadOnlyTabCase() {
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: ManualScheduler())
+        let observer = Observer()
+        manager.delegate = observer
+        let empty = store.createTab(url: "https://example.test/file.zip").id
+        let rt = manager.ensureRuntime(for: empty)!
+        manager.browser(rt.browser, didUpdateDownload: NicheDownloadInfo())
+        expect(observer.onlyDownloaded == [empty], "a tab that shows no page before its download is reported")
+        let page = store.createTab(url: "https://example.test/").id
+        let shown = manager.ensureRuntime(for: page)!
+        manager.browser(shown.browser, didChangeCommittedLoad: true)
+        manager.browser(shown.browser, didChangeCommittedLoad: false)
+        manager.browser(shown.browser, didUpdateDownload: NicheDownloadInfo())
+        expect(observer.onlyDownloaded == [empty], "a download from a tab that has shown a page leaves it be")
+        manager.closeAll()
+    }
+
     @MainActor
     private static func drainMainQueue() async {
         await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
@@ -1309,6 +1359,8 @@ private final class Observer: BrowserManagerDelegate {
     func browserManager(statusMessage: String) {}
     func browserManager(findMatches count: Int, activeMatch: Int) {}
     func browserManager(download: NicheDownloadInfo) {}
+    var onlyDownloaded: [UUID] = []
+    func browserManagerTabOnlyDownloaded(_ tabID: UUID) { onlyDownloaded.append(tabID) }
     func browserManager(fullscreen: Bool, tabID: UUID) {}
     func browserManagerDevToolsHost(for tabID: UUID) -> NSView? { nil }
     func browserManagerDevToolsChanged() {}

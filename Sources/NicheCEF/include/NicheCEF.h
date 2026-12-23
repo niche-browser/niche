@@ -249,6 +249,9 @@ typedef NS_ENUM(NSInteger, NichePrivacyEventKind) {
 /// The DevTools frontend shows `panel` ("elements", "console", "network", …): on load, and
 /// on every switch, from Niche or the frontend's own tab bar.
 - (void)browser:(NicheBrowser *)browser devToolsShowsPanel:(NSString *)panel;
+/// YES when DevTools never dock beside this page: the frontend loads without its dock buttons,
+/// reports docked = NO once it is up, and its window (didCreateDevToolsView) floats.
+- (BOOL)browserFloatsDevTools:(NicheBrowser *)browser;
 @end
 
 @interface NicheBrowser : NSObject

@@ -62,6 +62,8 @@ enum ChromiumDialogTitleBar {
         for w in NSApp.windows { closeAddedBubble(w) }
     }
 
+    private static var limit = BubblePlacementLimit()
+
     private static func placeBubble(_ w: NSWindow) {
         if closeAddedBubble(w) { return }
         // Extension popups wait transparent until ExtensionActions frames them; a framed one moves
@@ -86,6 +88,11 @@ enum ChromiumDialogTitleBar {
             frame = ChromiumBubblePlacement.frame(for: w.frame, window: owner.frame, screens: NSScreen.screens.map(\.frame))
         }
         guard let frame else { return }
+        switch limit.next(window: w.windowNumber, now: ProcessInfo.processInfo.systemUptime) {
+        case .move: break
+        case .giveUp: NicheLog.note("bubble \(w.windowNumber) left where Chromium keeps putting it"); return
+        case .leave: return
+        }
         NicheLog.note("bubble \(w.windowNumber) placed: \(Int(w.frame.width))x\(Int(w.frame.height)) from \(Int(w.frame.minX)),\(Int(w.frame.minY)) to \(Int(frame.minX)),\(Int(frame.minY))")
         w.setFrame(frame, display: true)
     }

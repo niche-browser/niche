@@ -8,6 +8,8 @@ final class TabRuntime {
     let tabID: UUID
     let browser: NicheBrowser
     var progress: Double = 0
+    /// A page has been shown here since the browser was made (DownloadOnlyPage).
+    var hadPage = false
     var themeColor: String = ""
     /// What the page paints behind its content ("#RRGGBB", "" until reported).
     var backgroundColor: String = ""
@@ -79,6 +81,8 @@ protocol BrowserManagerDelegate: AnyObject {
     func browserManagerHandleKey(_ event: NSEvent) -> Bool
     func browserManagerHandleUnhandledKey(_ event: NSEvent) -> Bool
     func browserManagerFocusedBrowser(_ tabID: UUID)
+    /// The tab's link was a file: it downloads, and the tab never had a page.
+    func browserManagerTabOnlyDownloaded(_ tabID: UUID)
     /// The page closed itself (window.close()).
     func browserManagerPageClosedTab(_ tabID: UUID)
     /// An extension asked for this tab to be in front (chrome.tabs.update with active: true),
@@ -167,6 +171,8 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
     func adopt(_ browser: NicheBrowser, for tabID: UUID, from origin: String = "a Little Window's") -> TabRuntime {
         if let host = browser.hostWindow, let parent = host.parent { parent.removeChildWindow(host) }
         browser.containerView.removeFromSuperview()
+        // They float for the window it leaves; here they dock.
+        if browser.hasDevTools { browser.closeDevTools() }
         browser.delegate = self
         let rt = register(browser: browser, tabID: tabID)
         log(tabID, "takes over \(origin) page")
@@ -206,8 +212,25 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         byBrowser[ObjectIdentifier(rt.browser)] = rt.tabID
         // CEF creates the page window inside NicheBrowser's init, before the tab is known here,
         // so didCreateHostWindow could not place it: a background tab's window stayed shown.
-        if rt.browser.hostWindow != nil { delegate?.browserManagerPageWindowsChanged(focus: false) }
+        if rt.browser.hostWindow != nil {
+            sizeNewPage(rt.browser)
+            delegate?.browserManagerPageWindowsChanged(focus: false)
+        }
     }
+
+    /// Chromium makes a page's window 10 pt wide and the shell sizes only the pages it shows. A tab opened
+    /// in the background loaded at that size: sites laid themselves out for it, again when the tab was
+    /// shown, and one that focuses its player as it loads came up scrolled. It loads as large as the
+    /// page in front.
+    private func sizeNewPage(_ browser: NicheBrowser) {
+        guard let host = browser.hostWindow, host.frame.width <= Self.unsizedWidth else { return }
+        let front = visibleRuntime?.browser.hostWindow.flatMap { $0 === host ? nil : $0.frame }
+        let area = front ?? container.window?.convertToScreen(container.convert(container.bounds, to: nil)) ?? container.bounds
+        if area.width > Self.unsizedWidth { host.setFrame(area, display: false) }
+    }
+
+    /// The width NicheCEF asks for (GetInitialBounds). Chromium makes the window as tall as its toolbar.
+    private static let unsizedWidth: CGFloat = 10
 
     /// Gives up a tab's live page so another window can show it. Its DevTools close:
     /// their window belongs to this one.
@@ -477,6 +500,7 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         if let id = tabID(of: browser) {
             ExtensionActions.shared.noteBrowserCreated(browser, tab: id)
         }
+        sizeNewPage(browser)
         delegate?.browserManagerPageWindowsChanged(focus: tabID(of: browser) == visibleTabID)
     }
 
@@ -1247,6 +1271,7 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         // Start-up phases: firstPageShown, then the page's navigation committed, then loaded.
         if committed, id == visibleTabID { Perf.phase("firstPageCommitted") }
         if committed {
+            runtimes[id]?.hadPage = true
             shareTheme(id, with: browser)
             applyBoost(to: browser, clearing: false)
         }
@@ -1578,6 +1603,7 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         // The delegate reads it during the call: Tidy Downloads names the file from that tab.
         downloadSourceTab = tabID(of: browser)
         delegate?.browserManager(download: download)
+        if let id = downloadSourceTab, let rt = runtimes[id], !rt.hadPage { delegate?.browserManagerTabOnlyDownloaded(id) }
         downloadSourceTab = nil
     }
 

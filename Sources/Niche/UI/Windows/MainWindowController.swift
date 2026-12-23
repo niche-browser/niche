@@ -465,6 +465,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 self?.app.perform(id)
             }
         }
+        commandBar.opensBeside = true
         commandBar.onCommit = { [weak self] s, typed, mode in self?.handleCommit(s, typed: typed, mode: mode) }
         commandBar.onOpenInBackground = { [weak self] s, typed in self?.openInBackground(s, typed: typed) ?? false }
         commandBar.onOpenInSplit = { [weak self] s, typed in self?.openInSplit(s, typed: typed) ?? false }
@@ -1658,7 +1659,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             w.backgroundColor = .clear
             window.addChildWindow(w, ordered: .above)
             fillContentView(w)
-            if selfDock { setDevToolsTitleBarInset(nil, tab: tab) }
+            if selfDock { FloatingDevTools.setTitleBarInset(nil, for: browsers.runtime(for: tab)?.browser) }
         }
         updateDevToolsCorners(w, tab: tab)
     }
@@ -1692,42 +1693,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             return
         }
         window.removeChildWindow(w)
-        // A normal titled window, like Chrome's undocked "DevTools - <url>" (the
-        // frontend draws under a real title bar; attach strips all of this again).
-        w.styleMask.remove(.fullSizeContentView)
-        w.styleMask.insert([.titled, .closable, .miniaturizable, .resizable])
-        ChromiumWindowCorners.setSquare(false, for: w)
-        ChromiumChildHover.setDocked(false, for: w)
-        w.titlebarAppearsTransparent = false
-        w.titleVisibility = .visible
-        if let url = browsers.runtime(for: tab)?.browser.currentURL, !url.isEmpty {
-            w.title = "DevTools - " + url.replacingOccurrences(of: "^[a-z]+://", with: "", options: .regularExpression)
-        }
-        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { w.standardWindowButton(type)?.isHidden = false }
-        w.hasShadow = true
-        w.isMovable = true
-        w.isOpaque = true
-        w.backgroundColor = .windowBackgroundColor
-        if let cv = w.contentView {
-            cv.layer?.cornerRadius = .zero
-            cv.layer?.masksToBounds = false
-        }
-        let f = window.frame
-        let size = NSSize(width: min(1100, f.width * 0.8), height: min(760, f.height * 0.8))
-        w.setFrame(NSRect(x: f.midX - size.width / 2 + 40, y: f.midY - size.height / 2 - 20, width: size.width, height: size.height), display: true)
-        setDevToolsTitleBarInset(w, tab: tab)
+        FloatingDevTools.float(w, for: browsers.runtime(for: tab)?.browser, over: window.frame)
         w.makeKeyAndOrderFront(nil)
-    }
-
-    /// CEF's frame view keeps a frameless window's content view at full window size, so
-    /// the undocked window's title bar covers the top of the frontend; move the
-    /// frontend's layout down by the title bar's height instead (0 when docked).
-    private func setDevToolsTitleBarInset(_ w: NSWindow?, tab: UUID) {
-        let inset = w.map { max(0, $0.frame.height - $0.contentLayoutRect.height) } ?? 0
-        let css = inset > 0 ? "body{margin-top:\(Int(inset))px!important;height:calc(100% - \(Int(inset))px)!important}" : ""
-        browsers.runtime(for: tab)?.browser.executeJavaScript("(function(){var s=document.getElementById('niche-titlebar-inset');"
-            + "if(!s){s=document.createElement('style');s.id='niche-titlebar-inset';document.head.appendChild(s);}"
-            + "s.textContent='\(css)';})();", inDevTools: true)
     }
 
     /// Page windows go above the DevTools windows (each spans its pane's body when the
@@ -1782,6 +1749,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     func browserManagerPageClosedTab(_ tabID: UUID) { closeTab(tabID) }
+
+    /// The empty tab goes and the page its link was on is in front again; the browser lives on out of
+    /// sight until the file is there (NicheBrowser.park). Not to the Archive: opening it again from
+    /// there would only download the file again.
+    func browserManagerTabOnlyDownloaded(_ tabID: UUID) {
+        // A turn later: this is Chromium's report on the download, from the browser that goes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let rt = self.browsers.runtime(for: tabID), self.store.item(tabID) != nil,
+                  DownloadOnlyPage.closes(hadPage: rt.hadPage, isKept: self.store.isPinned(tabID) || self.store.paneTabIDs(for: tabID).count > 1) else { return }
+            NicheLog.note("tab \(tabID.uuidString.prefix(8)) closed: it only downloaded a file")
+            self.store.archiveTab(tabID, reason: .manual, remembered: false)
+        }
+    }
 
     /// An extension brought one of this window's tabs to the front (SwitchyOmega's Options with
     /// its settings tab already open): selected, as in Arc (GitHub #38). A page that asked
@@ -3687,7 +3667,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let arriving = !commandPanel.isVisible || commandPanelLeaving
         commandPanelLeaving = false
         commandPanel.ignoresMouseEvents = false
-        commandPanel.makeKeyAndOrderFront(nil)
+        // A panel that doesn't activate takes the keyboard from the app in front: a background test
+        // copy must leave the user's typing alone.
+        if HitchMonitor.background, !NSApp.isActive { commandPanel.orderFront(nil) } else { commandPanel.makeKeyAndOrderFront(nil) }
         if arriving { arriveCommandPanel() }
         observeCommandBar()
     }
@@ -3880,6 +3862,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if let t = selectedTabID { store.moveTabAndFollow(t, toSpace: id, window: windowID) }
         case .moveToFolder(let id):
             if let t = selectedTabID { store.moveItem(t, to: id, index: nil) }
+        case .answer(let number):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(number, forType: .string)
+            showToast("Copied \(s.title)")
+        case .setting(let entry):
+            app.showSettings(entry)
         }
     }
 

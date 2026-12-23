@@ -53,6 +53,9 @@ final class CommandBarView: NSView {
     private let footerDivider = NSView()
     private let footer = NSTextField.sidebarLabel(size: Design.TextSize.caption.rawValue, weight: .medium)
     private var rows: [CommandBarRowView] = []
+    private let selection = NSView()
+    private var selectedRow: Int?
+    private var placedRow: Int?
     private var syncQueued = false
     private var attached = false
     /// The scope shown last, to bounce when Tab enters one or Backspace leaves it.
@@ -80,7 +83,6 @@ final class CommandBarView: NSView {
         info.contentTintColor = .secondaryLabelColor
         divider.wantsLayer = true
         footerDivider.wantsLayer = true
-        footer.attributedStringValue = Self.footerHints
         pill.wantsLayer = true
         pill.layer?.cornerCurve = .continuous
         pill.layer?.shadowOpacity = 0.3
@@ -93,7 +95,11 @@ final class CommandBarView: NSView {
         keycap.layer?.cornerCurve = .continuous
         keycapLabel.stringValue = "Tab"
         keycap.addSubview(keycapLabel)
-        for v in [material, tint, leadingIcon, text.field, info, pill, hint, keycap, divider, footerDivider, footer] as [NSView] { addSubview(v) }
+        selection.wantsLayer = true
+        selection.layer?.cornerRadius = Design.Radius.row
+        selection.layer?.cornerCurve = .continuous
+        selection.isHidden = true
+        for v in [material, tint, selection, leadingIcon, text.field, info, pill, hint, keycap, divider, footerDivider, footer] as [NSView] { addSubview(v) }
         layer?.addSublayer(border)
         border.zPosition = 10
         sync()
@@ -142,7 +148,8 @@ final class CommandBarView: NSView {
         border.strokeColor = (dark ? Self.outlineDark : Design.hairlineNS).cgColor
         divider.layer?.backgroundColor = Design.hairlineNS.cgColor
         footerDivider.layer?.backgroundColor = Design.hairlineNS.cgColor
-        footer.attributedStringValue = Self.footerHints
+        footer.attributedStringValue = Self.footer(c.keyHints)
+        selectedRow = items.indices.contains(c.selectedIndex) ? c.selectedIndex : nil
         let scope = c.scope
         if c.isOpen, (scope == nil) != (shownScope == nil) {
             let site: SiteSearch? = if case .site(let site) = scope { site } else { nil }
@@ -200,6 +207,7 @@ final class CommandBarView: NSView {
             leadingIcon.frame.size = NSSize(width: 22, height: 22)
         }
 
+        selection.layer?.backgroundColor = highlight.cgColor
         while rows.count < items.count {
             let r = CommandBarRowView()
             r.onHover = { [weak self, weak r] in
@@ -217,9 +225,9 @@ final class CommandBarView: NSView {
             guard i < items.count else { r.isHidden = true; continue }
             r.isHidden = false
             let s = items[i]
-            r.show(s, icon: s.faviconKey.flatMap { favicons.image(forKey: $0) }, selected: i == c.selectedIndex, highlight: highlight,
+            r.show(s, icon: s.faviconKey.flatMap { favicons.image(forKey: $0) }, query: typed,
                    otherSpace: s.spaceID.flatMap { $0 != c.focusedSpaceID && s.tabID != nil ? c.spaceName($0) : nil },
-                   queryEmpty: c.query.isEmpty, tabHint: SplitPaneFill.rowHint(fillingPane: c.fillsSplitPane), dark: dark)
+                   queryEmpty: typed.isEmpty, tabHint: SplitPaneFill.rowHint(fillingPane: c.fillsSplitPane), dark: dark)
         }
         needsLayout = true
     }
@@ -275,6 +283,7 @@ final class CommandBarView: NSView {
             r.frame = NSRect(x: Self.listInset, y: y, width: b.width - 2 * Self.listInset, height: Self.rowHeight)
             y += Self.rowHeight + Self.rowGap
         }
+        placeSelection()
         // Footer: hints pinned to the panel's bottom edge, under a full-width hairline.
         let fy = b.height - Self.footerHeight
         footerDivider.frame = NSRect(x: 0, y: fy, width: b.width, height: 1)
@@ -283,19 +292,36 @@ final class CommandBarView: NSView {
                               width: b.width - 40 + 2 * SidebarText.inset, height: fs.height)
     }
 
-    /// "↑↓ Select   ↩ Open   ⇥ Search a site   esc Close": keys in the label colour, words quieter.
-    private static var footerHints: NSAttributedString {
+    /// "↩ Open     ⌥↩ In Split View     esc Close": keys in the label colour, words quieter.
+    private static func footer(_ hints: [(key: String, does: String)]) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let key: [NSAttributedString.Key: Any] = [.font: Design.Font.ns(.caption, .semibold),
                                                   .foregroundColor: Design.ink(.secondary)]
         let word: [NSAttributedString.Key: Any] = [.font: Design.Font.ns(.caption),
                                                    .foregroundColor: Design.ink(.tertiary)]
-        for (i, (k, w)) in [("↑↓", "Select"), ("↩", "Open"), ("⇥", "Search a site"), ("esc", "Close")].enumerated() {
+        for (i, h) in hints.enumerated() {
             if i > 0 { out.append(NSAttributedString(string: "     ", attributes: word)) }
-            out.append(NSAttributedString(string: k + " ", attributes: key))
-            out.append(NSAttributedString(string: w, attributes: word))
+            out.append(NSAttributedString(string: h.key + " ", attributes: key))
+            out.append(NSAttributedString(string: h.does, attributes: word))
         }
         return out
+    }
+
+    /// The selected row's plate: one view that glides from row to row with the arrows and the pointer.
+    private func placeSelection() {
+        guard let i = selectedRow, rows.indices.contains(i), !rows[i].isHidden else { selection.isHidden = true; placedRow = nil; return }
+        let to = rows[i].frame
+        // Only between rows of a list already on screen: a new list shows its first row at once.
+        let glides = !selection.isHidden && placedRow != nil && placedRow != i && selection.frame.width == to.width && !Design.Motion.reduced
+        placedRow = i
+        selection.isHidden = false
+        guard selection.frame != to else { return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = glides ? Design.Motion.exit : 0
+            ctx.timingFunction = Design.Motion.curve
+            ctx.allowsImplicitAnimation = glides
+            if glides { selection.animator().frame = to } else { selection.frame = to }
+        }
     }
 
     // MARK: Entering a scope (Arc's CommandBarContainer, 1.171)
@@ -440,15 +466,15 @@ final class CommandBarRowView: NSView {
     private let emoji = NSTextField.sidebarLabel(size: Design.TextSize.title.rawValue)
     private let label = NSTextField.sidebarLabel(size: Design.TextSize.body.rawValue)
     private let trailing = NSTextField.sidebarLabel(size: Design.TextSize.detail.rawValue, weight: .medium)
+    /// Behind an action's shortcut, which reads as a key and not as a word.
+    private let keyPlate = NSView()
     private let arrowBox = NSView()
     private let arrow = NSImageView()
-    private var shown: (Suggestion, NSImage?, Bool, NSColor, String?, Bool, Bool, String)?
+    private var shown: (Suggestion, NSImage?, String, String?, Bool, Bool, String)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = Design.Radius.row
-        layer?.cornerCurve = .continuous
         iconBox.wantsLayer = true
         iconBox.layer?.cornerRadius = Design.Radius.inset
         iconBox.layer?.cornerCurve = .continuous
@@ -460,21 +486,19 @@ final class CommandBarRowView: NSView {
         arrow.imageScaling = .scaleNone
         label.lineBreakMode = .byTruncatingMiddle
         trailing.textColor = .secondaryLabelColor
-        for v in [iconBox, icon, emoji, label, trailing, arrowBox, arrow] as [NSView] { addSubview(v) }
+        keyPlate.wantsLayer = true
+        keyPlate.layer?.cornerRadius = Design.Radius.inset
+        keyPlate.layer?.cornerCurve = .continuous
+        for v in [iconBox, icon, emoji, label, keyPlate, trailing, arrowBox, arrow] as [NSView] { addSubview(v) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
 
-    func show(_ s: Suggestion, icon image: NSImage?, selected: Bool, highlight: NSColor, otherSpace: String?, queryEmpty: Bool,
-              tabHint: String, dark: Bool) {
-        if let o = shown, o.0 == s, o.1 === image, o.2 == selected, o.3 == highlight, o.4 == otherSpace, o.5 == queryEmpty, o.6 == dark,
-           o.7 == tabHint { return }
-        let sameContent = shown.map { $0.0 == s && $0.1 === image && $0.4 == otherSpace && $0.5 == queryEmpty && $0.6 == dark && $0.7 == tabHint } ?? false
-        shown = (s, image, selected, highlight, otherSpace, queryEmpty, dark, tabHint)
-        layer?.backgroundColor = (selected ? highlight : .clear).cgColor
-        guard !sameContent else { return }
+    func show(_ s: Suggestion, icon image: NSImage?, query: String, otherSpace: String?, queryEmpty: Bool, tabHint: String, dark: Bool) {
+        if let o = shown, o.0 == s, o.1 === image, o.2 == query, o.3 == otherSpace, o.4 == queryEmpty, o.5 == dark, o.6 == tabHint { return }
+        shown = (s, image, query, otherSpace, queryEmpty, dark, tabHint)
         if let image {
             icon.isHidden = false
             emoji.isHidden = true
@@ -496,7 +520,7 @@ final class CommandBarRowView: NSView {
             icon.imageScaling = .scaleNone
             icon.contentTintColor = .secondaryLabelColor
         }
-        let t = NSMutableAttributedString(string: s.title, attributes: [.font: Design.Font.ns(.body, .medium), .foregroundColor: NSColor.labelColor])
+        let t = Self.title(s, query: query)
         t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: Design.Font.ns(.detail), .foregroundColor: NSColor.tertiaryLabelColor]))
         label.attributedStringValue = t
         let isTab = s.tabID != nil
@@ -507,6 +531,9 @@ final class CommandBarRowView: NSView {
             trailing.font = Design.Font.ns(.detail, .medium)
             trailing.stringValue = s.trailing ?? ""
         }
+        let isKey = if case .command = s.kind { !trailing.stringValue.isEmpty } else { false }
+        keyPlate.isHidden = !isKey
+        keyPlate.layer?.backgroundColor = Design.fillNS(.subtle).cgColor
         arrowBox.isHidden = !isTab
         arrow.isHidden = !isTab
         arrow.contentTintColor = Design.ink(.primary)
@@ -514,9 +541,30 @@ final class CommandBarRowView: NSView {
         needsLayout = true
     }
 
+    /// The title with what was typed standing out from the rest. The row that repeats the typed
+    /// text, an answer and a title matched by its address read in one weight.
+    private static func title(_ s: Suggestion, query: String) -> NSMutableAttributedString {
+        let whole: [NSAttributedString.Key: Any] = [.font: Design.Font.ns(.body, .medium), .foregroundColor: NSColor.labelColor]
+        let out = NSMutableAttributedString(string: s.title, attributes: whole)
+        guard s.id != "typed", s.id != "answer", !query.isEmpty else { return out }
+        var matches: [NSRange] = []
+        for word in query.split(separator: " ") {
+            if let r = s.title.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) { matches.append(NSRange(r, in: s.title)) }
+        }
+        guard !matches.isEmpty else { return out }
+        out.addAttribute(.foregroundColor, value: Design.ink(.secondary), range: NSRange(location: 0, length: out.length))
+        for m in matches { out.addAttributes([.font: Design.Font.ns(.body, .semibold), .foregroundColor: NSColor.labelColor], range: m) }
+        return out
+    }
+
     private static func detail(_ s: Suggestion) -> String {
         switch s.kind {
-        case .switchToTab, .search, .command, .switchSpace, .moveToSpace, .moveToFolder: return ""
+        case .search, .command, .switchSpace, .moveToSpace, .moveToFolder, .answer: return ""
+        case .setting: return s.subtitle.isEmpty || s.subtitle == s.title ? "" : "  ·  \(s.subtitle)"
+        // An open tab says which site it is on; its whole address would crowd the row.
+        case .switchToTab:
+            guard let host = s.url.flatMap({ URL(string: $0)?.host() }) else { return "" }
+            return "  ·  " + (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
         case .archived: return s.subtitle.isEmpty ? "" : "  ·  \(s.subtitle)"
         default:
             guard let url = s.url else { return "" }
@@ -546,6 +594,10 @@ final class CommandBarRowView: NSView {
         if !trailing.stringValue.isEmpty {
             let tw = ceil(trailing.attributedStringValue.size().width)
             let th = trailing.intrinsicContentSize.height
+            if !keyPlate.isHidden {
+                keyPlate.frame = NSRect(x: right - tw - 2 * Design.Space.s, y: (h - 20) / 2, width: tw + 2 * Design.Space.s, height: 20)
+                right -= Design.Space.s
+            }
             trailing.frame = NSRect(x: right - tw - SidebarText.inset, y: (h - th) / 2, width: tw + 2 * SidebarText.inset, height: th)
             right -= tw + 14
         } else if !arrowBox.isHidden {

@@ -22,7 +22,7 @@ struct ProfilesPane: View {
     var body: some View {
         SettingsCardPane {
             SettingsSection(title: "Profiles",
-                            footnote: "Each profile keeps its own logins, cookies and site data. Assign one to a space from the space’s menu.") {
+                            footnote: "Each profile keeps its own logins, cookies and site data. Pick a space’s profile in Edit Space.") {
                 row(name: "Default", profileID: nil) { EmptyView() }
                 ForEach(store.profiles) { p in
                     SettingsCardDivider(inset: Metrics.monogramDividerInset)
@@ -49,7 +49,7 @@ struct ProfilesPane: View {
                 }
             }
             // Per-profile download location, GitHub #190.
-            SettingsSection(title: "Downloads", footnote: "Where each profile saves downloads.") {
+            SettingsSection(title: "Downloads") {
                 downloadRow(name: "Default", profileID: nil)
                 ForEach(store.profiles) { p in
                     SettingsCardDivider()
@@ -57,7 +57,7 @@ struct ProfilesPane: View {
                 }
             }
             // Chromium's per-profile website languages (#209).
-            SettingsSection(title: "Languages", footnote: "The languages websites use for each profile, most wanted first.") {
+            SettingsSection(title: "Website languages") {
                 languageRow(name: "Default", profileID: nil)
                 ForEach(store.profiles) { p in
                     SettingsCardDivider()
@@ -65,26 +65,26 @@ struct ProfilesPane: View {
                 }
             }
             .id(nav.shown)  // read again each time Settings comes up: Chromium's page may have changed them
-            SettingsSection(title: "Your data and settings") {
+            SettingsSection(title: "Saved data and permissions") {
                 ForEach(Array(Self.dataPages.enumerated()), id: \.offset) { i, page in
-                    if i > 0 { SettingsCardDivider(inset: SettingsMetrics.glyphDividerInset) }
+                    if i > 0 { SettingsCardDivider() }
                     dataRow(page)
                 }
             }
         }
     }
 
-    /// Chromium's pages for the profile, each with its plate colour.
-    static let dataPages: [(title: String, symbol: String, url: String)] = [
-        ("Privacy and security", "lock.fill", "chrome://settings/privacy"),
-        ("Passwords", "key.fill", "chrome://password-manager/passwords"),
-        ("Payment methods", "creditcard.fill", "chrome://settings/payments"),
-        ("Notifications", "bell.fill", "chrome://settings/content/notifications"),
+    /// Chromium's pages for the profile.
+    static let dataPages: [(title: String, url: String)] = [
+        ("Passwords", "chrome://password-manager/passwords"),
+        ("Payment methods", "chrome://settings/payments"),
+        ("Site permissions", "chrome://settings/content"),
+        ("Notifications", "chrome://settings/content/notifications"),
     ]
 
-    private func dataRow(_ page: (title: String, symbol: String, url: String)) -> some View {
+    private func dataRow(_ page: (title: String, url: String)) -> some View {
         SettingsCardRow {
-            SettingsIconLabel(title: page.title, symbol: page.symbol, color: Self.plate(page.symbol))
+            SettingsLabel(title: page.title)
         } trailing: {
             if store.profiles.isEmpty {
                 Button("Open") { actions.openProfilePage(page.url, nil) }
@@ -98,15 +98,6 @@ struct ProfilesPane: View {
                 .controlSize(.regular)
                 .fixedSize()
             }
-        }
-    }
-
-    private static func plate(_ symbol: String) -> Color {
-        switch symbol {
-        case "lock.fill": return .blue
-        case "key.fill": return .gray
-        case "creditcard.fill": return .green
-        default: return .red
         }
     }
 

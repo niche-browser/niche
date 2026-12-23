@@ -1,0 +1,17 @@
+# The bar above a page takes the colour at the page's top edge, and it kept the first one: scrolled
+# past a dark section the bar stayed dark over a white page (23 Dec 2026). It is read again when a
+# scroll settles.
+budget rss=600 stalls50=10
+niche://open?url=${PAGE}/../sections.html
+expect-log loaded 127.0.0.1
+wait 2
+niche://debug?barColor=top
+expect-log bar\[top\] #101418
+niche://debug?cdp=Runtime.evaluate&params={"expression":"scrollTo({top:1600})"}
+wait 1
+niche://debug?barColor=middle
+expect-log bar\[middle\] #FFFFFF
+niche://debug?cdp=Runtime.evaluate&params={"expression":"scrollTo({top:3200})"}
+wait 1
+niche://debug?barColor=end
+expect-log bar\[end\] #0A7D5A

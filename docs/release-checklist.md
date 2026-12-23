@@ -73,7 +73,7 @@ built release app with a test profile. Note anything that fails in the release's
 - **#195:** in a Peek and a Little Window, click in the page, then Back, Forward, Refresh, the
   address and "Open in": each works on the first click. Capture and scroll: the page moves and
   the grey picture and the lens follow. With another app full screen, ⌥⌘N opens a Little
-  Window over it, and doesn't when Settings ▸ Tabs ▸ Links is off.
+  Window over it, and doesn't when Settings ▸ Tabs & Spaces ▸ "Open links from other apps in a Little Window" is off.
 - **#202:** in a Peek, ⌘-click a `target=_blank` link: a background tab opens and the Peek
   stays. A plain click on it takes the Peek away and selects the new tab below the source tab.
 - **#242:** Peek a link from a pinned tab, scroll the Peek, click a `target=_blank` link in it: the
@@ -153,13 +153,13 @@ built release app with a test profile. Note anything that fails in the release's
   Privacy says how many rules are loaded). A news site shows no ad slots and no cookie notice;
   womex.com opens without its notice (answered "essential only"). Switch Ads off in Settings: ads
   come back on the next load, and the level reads Custom. Pick Strict, then Balanced: the
-  switches follow, and so does the Filtering slider (Basic, Optimal, Complete). "Update Now"
-  reports nothing new on a second press. Onboarding's privacy step: the three cards, the shield
+  switches follow, and so does the Filtering slider (Basic, Optimal, Complete). "Update Now" in
+  Filter lists ▸ Manage… reports nothing new on a second press. Onboarding's privacy step: the three cards, the shield
   filling with the level, and the chips struck out to match.
 - YouTube, signed in, on the default settings: play five videos in a row. No ad, and no "ad
   blockers are not allowed" or "video player will be blocked" notice. (The notice shows for a
   signed-in account after a few videos; a fresh profile never gets it, so this needs an account.)
-- Settings ▸ Privacy "More lists": the optional lists are all off. Switch AdGuard – Ads on: its
+- Settings ▸ Privacy ▸ Filter lists ▸ Manage…, "More lists": the optional lists are all off. Switch AdGuard – Ads on: its
   row says "Getting the list…", then the rule count under Shields goes up; off, and it goes back.
 - The privacy panel's "Filtering on this site": drag the thumb to Off (the hero goes grey, a
   reload brings the ads back), to Complete, and press "Use My Setting": the thumb returns to the
@@ -249,7 +249,7 @@ built release app with a test profile. Note anything that fails in the release's
 ## Not pinned yet
 
 Each of these needs a change to production code before a test can pin it: a move into
-NicheCore (rule 1 in CLAUDE.md), or a `niche://debug` hook a scenario can read. Do the one for an
+NicheCore (rule 1 in [architecture.md](architecture.md#rules)), or a `niche://debug` hook a scenario can read. Do the one for an
 issue when a change touches that code anyway.
 
 | Issue | What would let a test pin it |

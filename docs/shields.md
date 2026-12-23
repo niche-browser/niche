@@ -1,8 +1,8 @@
 # Shields
 
 Niche's ad, tracker and cookie-notice blocking: one filter engine, the filter lists uBlock Origin
-Lite starts with, uBlock Origin Lite's four filtering modes, updated every six hours. What the user sees of it is in [privacy.md](privacy.md); this is how it is
-built and how to work on it.
+Lite starts with, uBlock Origin Lite's four filtering modes, updated every six hours. What the user sees of it is in
+[privacy.md](privacy.md); this is how it is built and how to work on it.
 
 ## The pieces
 
@@ -12,9 +12,9 @@ built and how to work on it.
 | Request path | `NicheCEF.mm` (`NicheDecide`, `NicheContentBlockingHandler`) | Every request a page makes: the user's say first (`NicheContentBlocker.h`: allowed, blocked, protection off for the site), then the engine's. A blocked request is cancelled, or answered with a harmless stand-in when the lists name one (`NicheStandInHandler`). A page's address loses its tracking codes (`removeparam` rules). |
 | Page processes | `Sources/NicheHelper/main.cc` | The lists' scriptlets for a document (answer a cookie notice, defuse an ad-block wall) run when its script context is created, before the page's own scripts. The rules for it travel with each tab as a compressed blob (about 0.6 MB). |
 | Hiding | `ShieldsPageScript` (NicheCore), `HideWhatTheListsSay` in `NicheCEF.mm` | The page's top document adopts one stylesheet of selectors to hide, reports its class and id names for the generic rules, and works out procedural rules (`:has-text()`, `:upward()` …). |
-| Lists in the app | `ShieldsService` (app), `ShieldsPack` / `ShieldsGroup` / `ShieldsUpdate` (NicheCore) | Keeps the packs in Application Support/…/Shields, checks their signature, builds an engine off the main thread for each set of lists some profile switches on, and looks for newer packs daily. |
+| Lists in the app | `ShieldsService` (app), `ShieldsPack` / `ShieldsGroup` / `ShieldsUpdate` (NicheCore) | Keeps the packs in Application Support/…/Shields, checks their signature, builds an engine off the main thread for each set of lists some profile switches on, and looks for newer packs every six hours. |
 | Profiles | `PrivacySettings`, `PrivacyRuleBook` (NicheCore), `AppDelegate.observeContentBlocking`, `niche_blocker::Profile` | Each browser profile's own Settings ▸ Privacy and privacy panel choices, given to the bridge as one value per profile (`setShields:forProfile:`). Below. |
-| Packs | `scripts/shields-pack.mjs`, `resources/shields/lists.json`, `.github/workflows/shields.yml` | A daily job downloads the lists, exports uBlock Origin's scriptlets and stand-in resources, and publishes signed packs as assets of the repository's `shields` release. |
+| Packs | `scripts/shields-pack.mjs`, `resources/shields/lists.json`, `.github/workflows/shields.yml` | A job every six hours downloads the lists, exports uBlock Origin's scriptlets and stand-in resources, and publishes signed packs as assets of the repository's `shields` release. |
 | Levels | `PrivacyLevel` (NicheCore) | Relaxed, Balanced, Strict: presets over the switches, for onboarding and Settings ▸ Privacy. |
 
 ## Lists and groups
@@ -41,7 +41,7 @@ that. The rest are Niche's own choice on top. A group is one switch in Settings 
 | malware | uBlock badware, URLhaus (uBO Lite's) | on |
 | regional | 37 lists by language, one small pack each | on: a Mac fetches the ones for its languages |
 
-**More lists** (Settings ▸ Privacy): optional lists, all off to start with, each a pack of its own
+**More lists** (Settings ▸ Privacy ▸ Filter lists ▸ Manage…): optional lists, all off to start with, each a pack of its own
 (`shields-x-<id>.pack`) that a Mac fetches when its switch goes on. `shields-lists.json`
 (`ShieldsCatalog`) names them. They are uBO Lite's optional rulesets that aren't regional and
 aren't already in the default set, read from the same catalogue on every run (today: mobile
@@ -116,7 +116,7 @@ would never be.
 
 The lists and uBlock Origin's scriptlets are GPL-3.0 (EasyList also CC BY-SA 3.0). They are not
 part of Niche's source or its app bundle: Niche downloads them as data, uses them as they are,
-and credits each in Settings ▸ Privacy ▸ Credits with its licence and a link.
+and credits each in Settings ▸ Privacy ▸ Filter lists ▸ Manage… with its licence and a link.
 
 ## Packs and updates
 
@@ -134,7 +134,7 @@ Niche asks for the small `.sig` first; the same signature as the pack on disk me
 pack, and nothing more is downloaded. The job runs every six hours and Niche looks every six
 (`ShieldsUpdate`; uBlock Origin's quick fixes for sites that fight ad blockers expire after
 eight, and uBO Lite itself ships about once a week), a few seconds after launch when a look is
-due, again after an hour when one failed, and from Settings ▸ Privacy "Update Now". A list that
+due, again after an hour when one failed, and from "Update Now" in Settings ▸ Privacy ▸ Filter lists ▸ Manage…. A list that
 is down fails the job, so the last packs stay published. A change to the lists reaches every
 copy of Niche by the next look, the ones already installed too: the packs are data, not part of
 the app. On a new Mac nothing is blocked until the first

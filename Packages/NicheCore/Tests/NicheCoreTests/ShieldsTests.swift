@@ -63,7 +63,7 @@ struct ShieldsPackTests {
     @Test func aGroupHasANumberTheEngineHandsBack() {
         for group in ShieldsGroup.allCases {
             #expect(ShieldsGroup(number: group.number) == group)
-            #expect(!group.title.isEmpty && !group.detail.isEmpty && !group.listsWords.isEmpty)
+            #expect(!group.title.isEmpty && group.detail != "" && !group.listsWords.isEmpty)
         }
         #expect(ShieldsGroup(number: 99) == nil && ShieldsGroup(number: -1) == nil)
         #expect(Set(ShieldsGroup.allCases.map(\.symbol)).count == ShieldsGroup.allCases.count)

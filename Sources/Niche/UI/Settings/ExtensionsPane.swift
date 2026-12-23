@@ -23,10 +23,10 @@ struct ExtensionsPane: View {
                 SettingsCard {
                     if extensions.entries.isEmpty {
                         SettingsCardRow {
-                            SettingsIconLabel(title: "No extensions yet",
-                                              detail: "Add one from the Chrome Web Store, or an unpacked extension folder.",
-                                              symbol: "puzzlepiece.extension.fill", color: .gray)
-                        } trailing: { EmptyView() }
+                            SettingsLabel(title: "No extensions yet")
+                        } trailing: {
+                            Button("Chrome Web Store") { actions.openURL("https://chromewebstore.google.com") }
+                        }
                     }
                     ForEach(Array(extensions.entries.enumerated()), id: \.element.id) { i, e in
                         if i > 0 { SettingsCardDivider(inset: Metrics.dividerInset) }
@@ -64,9 +64,11 @@ struct ExtensionsPane: View {
                     }
                 }
                 if let error { SettingsFootnote(error).foregroundStyle(Design.danger) }
-                SettingsFootnote(store.settings.chromeEngine
-                                 ? (extensions.needsRestart ? "Restart Niche to apply the change." : "Extensions load when Niche starts.")
-                                 : "Extensions need the Chrome engine, in Advanced.")
+                if !store.settings.chromeEngine {
+                    SettingsFootnote("Extensions need the Chrome engine, in Advanced.")
+                } else if extensions.needsRestart {
+                    SettingsFootnote("Restart Niche to apply the change.")
+                }
             }
         }
     }

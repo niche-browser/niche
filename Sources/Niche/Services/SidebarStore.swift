@@ -1930,7 +1930,8 @@ final class SidebarStore {
 
     // MARK: Archive
 
-    func archiveTab(_ id: UUID, reason: ArchiveReason) {
+    /// - Parameter remembered: false for a tab that never had a page: it leaves nothing in the Archive.
+    func archiveTab(_ id: UUID, reason: ArchiveReason, remembered: Bool = true) {
         guard let it = items[id], it.isTab else { return }
         // ⌘Z now brings this tab back, not the tidy before it (Arc's undo stack).
         lastTidy = nil
@@ -1951,7 +1952,7 @@ final class SidebarStore {
         detach(id)
         items[id] = nil
         // Empty panes never had a page and incognito pages leave no trace: nothing for the Library.
-        if !it.isEmptyTab, !isIncognito(space: sid) {
+        if remembered, !it.isEmptyTab, !isIncognito(space: sid) {
             archive.insert(ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: sid, wasPinned: pinned, item: it,
                                         sourceFolderID: folder, sourceIndex: index), at: 0)
             if archive.count > 2000 { archive.removeLast(archive.count - 2000) }

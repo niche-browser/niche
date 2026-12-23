@@ -241,8 +241,19 @@ final class DownloadHistory {
         guard let i = entries.lastIndex(where: { $0.path == old }) else { return }
         entries[i].path = new
         thumbnails[new] = thumbnails.removeValue(forKey: old)
+        sizes[new] = sizes.removeValue(forKey: old)
         save()
     }
+
+    /// A finished file's size, read once (a list asks every second for its rows' lines).
+    func size(of path: String) -> Int64? {
+        if let known = sizes[path] { return known }
+        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value
+        sizes[path] = size
+        return size
+    }
+
+    @ObservationIgnored private var sizes: [String: Int64] = [:]
 
     func thumbnail(for path: String) -> NSImage? {
         if let image = thumbnails[path] { return image }

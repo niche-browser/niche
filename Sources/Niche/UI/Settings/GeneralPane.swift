@@ -15,8 +15,7 @@ struct GeneralPane: View {
             SettingsSection(title: "System", footnote: error) {
                 SettingsCardRow {
                     SettingsLabel(title: "Default browser",
-                                  detail: system.isDefaultBrowser ? "Links from other apps open in Niche."
-                                      : system.defaultBrowserName.map { "Links from other apps open in \($0)." })
+                                  detail: system.isDefaultBrowser ? nil : system.defaultBrowserName.map { "Currently \($0)" })
                 } trailing: {
                     if system.isDefaultBrowser {
                         Label("Default", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
@@ -63,7 +62,7 @@ struct GeneralPane: View {
                 SettingsCardDivider()
                 // GitHub #231: ⌘Q puts Niche in the menu bar instead of quitting.
                 SettingsToggleRow(title: "Keep Niche in the menu bar",
-                                  detail: "⌘Q closes windows but Niche keeps running, so \(littleWindowKey) opens a Little Window at once.",
+                                  detail: "⌘Q closes the windows; \(littleWindowKey) still opens a Little Window at once.",
                                   isOn: $store.settings.keepInMenuBar)
             }
             SettingsSection(title: "Updates") {

@@ -58,10 +58,15 @@ struct DownloadRowTests {
     }
 
     @Test func finishedShowsItsAge() {
-        #expect(DownloadRow.subtitle(.finished(at: now.addingTimeInterval(-54)), now: now) == "54 seconds ago")
-        // Just finished, or a clock that ran backwards: never "in 0 seconds".
-        #expect(DownloadRow.subtitle(.finished(at: now), now: now) == "1 second ago")
-        #expect(DownloadRow.subtitle(.finished(at: now.addingTimeInterval(2)), now: now) == "1 second ago")
+        #expect(DownloadRow.subtitle(.finished(at: now.addingTimeInterval(-360)), now: now) == "6 minutes ago")
+        // Just finished, or a clock that ran backwards: never "in 0 seconds", and no seconds counting.
+        for ago in [0.0, 54, -2] { #expect(DownloadRow.subtitle(.finished(at: now.addingTimeInterval(-ago)), now: now) == "Just now") }
+    }
+
+    @Test func finishedShowsItsSizeWhereThereIsRoom() {
+        let done = DownloadRow.State.finished(at: now.addingTimeInterval(-360))
+        #expect(DownloadRow.subtitle(done, now: now, detail: .compact, size: 1_200_000) == "1.2 MB · 6 minutes ago")
+        #expect(DownloadRow.subtitle(done, now: now, detail: .brief, size: 1_200_000) == "6 minutes ago")
     }
 
     @Test(arguments: [(Int64(980), "980 bytes"), (12_400, "12 KB"), (3_000_000, "3 MB"), (1_540_000_000, "1.5 GB"), (999_960, "1 MB")])

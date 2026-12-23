@@ -1,36 +1,33 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// Arc's downloads list: hovering the Library button lists the recent downloads over the
-/// bottom of the sidebar, newest at the bottom, and the tab list behind them fades out.
-/// Measured on Arc 1.170 (window captures at 60 fps, 27 Oct 2026): rows 56 pt apart, a
-/// 40 pt thumbnail with 6 pt corners 8 pt in, the name at x 61 (body size, primary ink) and
-/// "54 seconds ago" under it (detail size, secondary ink); the last row ends 2 pt below the list
-/// area. The tab list is hidden from 3 pt above the first row and fades back in over the
-/// 170 pt above that. It opens 0.2 s into the hover, rows rising 5 pt and fading in bottom
-/// first 25 ms apart; it closes 0.07 s after the pointer leaves.
+/// The downloads list: resting on the Library button brings up a card with the recent downloads,
+/// newest at the bottom beside the pointer, over the end of the tab list. It rises a little as it
+/// fades in, and closes a moment after the pointer leaves.
 enum DownloadsTrayMetrics {
-    static let rowPitch: CGFloat = 56
-    static let thumbnail: CGFloat = 40
-    static let fade: CGFloat = 170
-    /// Arc's timings: how far into a hover it opens and how soon after it closes; the stagger
-    /// between rows on the way in and out; a row's drop back (it rises in `Design.Motion.fast`).
+    /// The card's distance from the sidebar's edges: the player's, whose place it takes.
+    static let inset = NowPlayingMetrics.inset
+    static let rowPitch: CGFloat = 52
+    static let thumbnail: CGFloat = 36
+    /// How far into a hover it opens and how soon after it closes.
     static let openDelay: TimeInterval = 0.2
     static let closeDelay: TimeInterval = 0.07
-    static let riseStagger: TimeInterval = 0.025
-    static let dropStagger: TimeInterval = 0.015
-    static let drop: TimeInterval = 0.05
-    /// How far a row rises as it comes in.
-    static let rise: CGFloat = 5
+    /// How far the card travels as it comes and goes.
+    static let rise: CGFloat = 8
     /// A file with no thumbnail yet: a white tile.
     static let placeholder = NSColor.white.withAlphaComponent(0.9)
+    /// The card's ground: opaque and neutral, as the command bar's, so it sits on any space's colour.
+    static let groundDark = NSColor(srgbRed: 0.16, green: 0.165, blue: 0.175, alpha: 1)
+    static let groundLight = NSColor(white: 0.99, alpha: 1)
     /// The line over the rows: "Downloads" and Clear.
-    static let header: CGFloat = 28
-    /// A row's plate reaches this far past its thumbnail, above and below; rows stay 56 pt apart.
-    static let plateBleed: CGFloat = 4
-    /// The plate's distance from the sidebar's edges, and the text's and buttons' from the plate's.
-    static let plateInset: CGFloat = 4
+    static let header: CGFloat = 36
+    /// The card's edge to the plates in it, and a plate's to what is on it.
+    static let plateInset: CGFloat = 6
     static let plateTextInset: CGFloat = 8
+    /// A thumbnail to its row's text.
+    static let textGap: CGFloat = 10
+    /// The gap between two rows' plates, half on each.
+    static let plateGap: CGFloat = 1
     /// The bar under a running download's two lines.
     static let progressHeight: CGFloat = 3
     /// What the bar shows of a download with no size: a third of the track, crossing it.
@@ -40,12 +37,7 @@ enum DownloadsTrayMetrics {
     static let trackAlpha: CGFloat = 0.14
     /// How long a list opened for a held download stays up untouched (as long as the rename card).
     static let attentionTime: TimeInterval = 8
-    static func listHeight(rows: Int) -> CGFloat { rows == 0 ? 0 : header + CGFloat(rows) * rowPitch - (rowPitch - thumbnail) }
-    /// The view reaches this far past the list, under its last row (Arc: the last row ends 2 pt below the area).
-    static let overhang: CGFloat = 4
-    /// The tab list behind is hidden from this far under the view's top (as before the list moved
-    /// over the player, 22 Nov 2026).
-    static let maskLead: CGFloat = 3
+    static func listHeight(rows: Int) -> CGFloat { rows == 0 ? 0 : header + CGFloat(rows) * rowPitch + plateInset }
 }
 
 extension SidebarUIState {
@@ -76,11 +68,12 @@ extension SidebarUIState {
     }
 }
 
-/// The list itself, pinned to the bottom of the tab list's area.
+/// The card itself, pinned to the bottom of the tab list's area.
 @MainActor
 final class DownloadsTrayView: NSView {
     private let ui: SidebarUIState
-    var colors = SidebarColors() { didSet { if colors != oldValue { for r in rows { r.colors = colors }; header.colors = colors } } }
+    var colors = SidebarColors() { didSet { if colors != oldValue { for r in rows { r.colors = colors }; header.colors = colors; paintCard() } } }
+    private let card = FlippedView()
     private var rows: [DownloadsTrayRowView] = []
     private var shownOpen = false
     private var ticker: Timer?
@@ -92,14 +85,32 @@ final class DownloadsTrayView: NSView {
         header = DownloadsTrayHeaderView(showAll: showAll)
         super.init(frame: .zero)
         wantsLayer = true
-        header.alphaValue = 0
-        addSubview(header)
+        card.wantsLayer = true
+        card.layer?.cornerRadius = Design.Radius.card
+        card.layer?.cornerCurve = .continuous
+        card.layer?.borderWidth = Design.Space.hair
+        card.shadow = NSShadow()
+        card.layer?.shadowOpacity = 1
+        card.layer?.shadowColor = Design.Shadow.cardColor.cgColor
+        card.layer?.shadowRadius = Design.Shadow.cardRadius
+        card.layer?.shadowOffset = CGSize(width: 0, height: -Design.Shadow.cardOffset)
+        card.alphaValue = 0
+        card.addSubview(header)
+        addSubview(card)
         observe()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    private func paintCard() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        card.layer?.backgroundColor = (colors.isDark ? DownloadsTrayMetrics.groundDark : DownloadsTrayMetrics.groundLight).cgColor
+        card.layer?.borderColor = colors.rule.cgColor
+        CATransaction.commit()
+    }
 
     private func observe() {
         let (entries, open, _) = withObservationTracking {
@@ -110,9 +121,8 @@ final class DownloadsTrayView: NSView {
         while rows.count < entries.count {
             let r = DownloadsTrayRowView()
             r.colors = colors
-            r.alphaValue = shownOpen ? 1 : 0
             rows.append(r)
-            addSubview(r)
+            card.addSubview(r)
         }
         while rows.count > entries.count { rows.removeLast().removeFromSuperview() }
         // The last row went under the pointer (Clear, Remove): a hidden view gets no mouseExited.
@@ -143,48 +153,40 @@ final class DownloadsTrayView: NSView {
         for r in rows { r.now = now }
     }
 
-    /// Rows rise 5 pt and fade in bottom first, 25 ms apart; they drop back faster.
+    /// The card rises as it fades in and sinks back faster, from wherever it is: under Reduce motion
+    /// it fades in place.
     private func animate(open: Bool) {
         shownOpen = open
-        let n = rows.count
-        // The header is the top line: last in, first out.
-        for (i, r) in ([header] + rows as [NSView]).enumerated() {
-            guard let layer = r.layer else { continue }
-            let fromBottom = Double(n - i)
-            let m = DownloadsTrayMetrics.self
-            let delay = fromBottom * (open ? m.riseStagger : m.dropStagger)
-            let fromOpacity = layer.presentation()?.opacity ?? layer.opacity
-            let fromShift = (layer.presentation()?.value(forKeyPath: "sublayerTransform.translation.y") as? CGFloat) ?? (open ? m.rise : 0)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            r.alphaValue = open ? 1 : 0
-            layer.sublayerTransform = CATransform3DMakeTranslation(0, open ? 0 : m.rise, 0)
-            CATransaction.commit()
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = fromOpacity
-            fade.toValue = open ? 1 : 0
-            let move = CABasicAnimation(keyPath: "sublayerTransform.translation.y")
-            move.fromValue = fromShift
-            move.toValue = open ? 0 : m.rise
-            let group = CAAnimationGroup()
-            // Under Reduce motion the rows fade where they are.
-            group.animations = Design.Motion.reduced ? [fade] : [fade, move]
-            group.duration = open ? Design.Motion.fast : m.drop
-            group.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
-            group.fillMode = .backwards
-            group.timingFunction = CAMediaTimingFunction(name: open ? .easeOut : .easeIn)
-            layer.add(group, forKey: "openClose")
-        }
+        guard let layer = card.layer else { return }
+        let from = layer.presentation() ?? layer
+        let low = Design.Motion.reduced ? 0 : DownloadsTrayMetrics.rise
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = from.opacity
+        fade.toValue = open ? 1 : 0
+        let move = CABasicAnimation(keyPath: "transform.translation.y")
+        move.fromValue = layer.animation(forKey: Self.travelKey) == nil ? (open ? low : 0) : from.value(forKeyPath: "transform.translation.y")
+        move.toValue = open ? 0 : low
+        let both = CAAnimationGroup()
+        both.animations = [fade, move]
+        both.duration = open ? Design.Motion.standard : Design.Motion.fast
+        both.timingFunction = Design.Motion.curve
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        card.alphaValue = open ? 1 : 0
+        layer.add(both, forKey: Self.travelKey)
+        CATransaction.commit()
     }
+
+    private static let travelKey = "openClose"
 
     override func layout() {
         super.layout()
-        // VStack spacing 16 between 40 pt rows, 2 pt lower than the area (.offset(y: 2)).
         let m = DownloadsTrayMetrics.self
-        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: m.header)
+        card.frame = NSRect(x: m.inset, y: 0, width: max(0, bounds.width - 2 * m.inset), height: m.listHeight(rows: rows.count))
+        card.layer?.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: Design.Radius.card, cornerHeight: Design.Radius.card, transform: nil)
+        header.frame = NSRect(x: 0, y: 0, width: card.bounds.width, height: m.header)
         for (i, r) in rows.enumerated() {
-            r.frame = NSRect(x: 0, y: m.header + 2 + CGFloat(i) * m.rowPitch - m.plateBleed, width: bounds.width,
-                             height: m.thumbnail + 2 * m.plateBleed)
+            r.frame = NSRect(x: 0, y: m.header + CGFloat(i) * m.rowPitch, width: card.bounds.width, height: m.rowPitch)
         }
     }
 
@@ -222,7 +224,8 @@ final class DownloadsTrayView: NSView {
     /// The row under the pointer shows its plate and buttons; nil when the pointer is off the tray.
     private func pointer(at point: NSPoint?) {
         let open = ui.downloadsListOpen
-        for r in rows { r.hovering = open && point.map { r.frame.contains($0) } ?? false }
+        let inCard = point.map { card.convert($0, from: self) }
+        for r in rows { r.hovering = open && inCard.map { r.frame.contains($0) } ?? false }
         setHovered(open && point != nil)
     }
 
@@ -272,6 +275,7 @@ private final class DownloadsTrayHeaderView: NSView {
         let m = DownloadsTrayMetrics.self
         let h = Design.Space.controlCompact
         let y = (bounds.height - h) / 2
+        // Its word starts where the rows' thumbnails do.
         title.frame = NSRect(x: m.plateInset, y: y, width: title.fittingWidth, height: h)
         let w = clear.fittingWidth
         clear.frame = NSRect(x: bounds.width - m.plateInset - w, y: y, width: w, height: h)
@@ -451,8 +455,6 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
         needsLayout = true
     }
 
-    /// "54 seconds ago", "6 minutes ago"; progress and time left, "Paused", "Failed to Download" or
-    /// "Cancelled" (DownloadRow).
     private var alwaysShowsActions: Bool {
         listed.map { DownloadSafetyPolicy.alwaysShowsActions(for: $0.state) } ?? false
     }
@@ -461,9 +463,12 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
         hovering || alwaysShowsActions
     }
 
+    /// "1.2 MB · 6 minutes ago"; progress and time left, "Paused", "Failed to Download" or
+    /// "Cancelled" (DownloadRow).
     private func refreshAge() {
         guard let listed else { return }
-        let s = DownloadRow.subtitle(listed.state, now: now, detail: showsActionControls ? .brief : .compact)
+        let s = DownloadRow.subtitle(listed.state, now: now, detail: showsActionControls ? .brief : .compact,
+                                     size: entry.flatMap { DownloadHistory.shared.size(of: $0.path) })
         if age.stringValue != s { age.stringValue = s }
         age.textColor = listed.state.isWarning ? Design.dangerNS : colors.ink(.secondary)
         setAccessibilityLabel(listed.name + ", " + s)
@@ -472,7 +477,7 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
     private func setButtons(_ actions: [DownloadAction]) {
         let usePills = alwaysShowsActions
         guard actions != shownButtons || usePills != shownAsDecisionPills else {
-            for b in buttons { b.colors = colors }
+            for b in buttons { b.colors = colors; b.tint = colors.ink(.secondary) }
             for b in decisionButtons { b.colors = colors }
             return
         }
@@ -498,6 +503,7 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
                     guard let self, let listed = self.listed else { return }
                     DownloadHistory.shared.perform(action, on: listed)
                 }
+                b.tint = colors.ink(.secondary)
                 b.isHidden = !showsActionControls
                 addSubview(b)
                 return b
@@ -521,8 +527,8 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
         super.layout()
         let m = DownloadsTrayMetrics.self
         let t = m.thumbnail
-        plate.frame = bounds.insetBy(dx: m.plateInset, dy: 0)
-        thumb.frame = NSRect(x: 8, y: m.plateBleed, width: t, height: t)
+        plate.frame = bounds.insetBy(dx: m.plateInset, dy: m.plateGap)
+        thumb.frame = NSRect(x: m.plateInset + m.plateTextInset, y: (bounds.height - t) / 2, width: t, height: t)
         // Buttons sit at the plate's right; the text ends short of them, or of the plate's edge.
         var right = bounds.width - m.plateInset - m.plateTextInset
         let side = Design.Space.controlCompact
@@ -543,11 +549,11 @@ private final class DownloadsTrayRowView: NSView, NSDraggingSource {
             }
             if showsActionControls, let first = buttons.first { right = first.frame.minX - Design.Space.s }
         }
-        // HStack(spacing: 13); VStack(spacing: -1) of 17 + 15, centred on the thumbnail; with a bar
-        // the two lines move up to leave it room under them.
-        let x = 8 + t + 13, w = max(0, right - x)
+        // Lines of 17 + 15 a point into each other, centred on the thumbnail; with a bar they move up
+        // to leave it room under them.
+        let x = thumb.frame.maxX + m.textGap, w = max(0, right - x)
         let bar = !progress.isHidden
-        let top = m.plateBleed + (t - 32) / 2 + 1 - (bar ? m.progressHeight : 0)
+        let top = thumb.frame.minY + (t - 32) / 2 + 1 - (bar ? m.progressHeight : 0)
         name.frame = NSRect(x: x - SidebarText.inset, y: top, width: w + 2 * SidebarText.inset, height: 17)
         age.frame = NSRect(x: x - SidebarText.inset, y: top + 16, width: w + 2 * SidebarText.inset, height: 15)
         progress.frame = NSRect(x: x, y: top + 16 + 15 + Design.Space.xs, width: w, height: m.progressHeight)
