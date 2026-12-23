@@ -1,0 +1,30 @@
+# A link that opens a new tab and turns out to be a file left that tab behind, black and empty, in
+# front of the page it was clicked on (23 Dec 2026). The file downloads, and the tab goes back to the
+# page. A link from another app that is a file closes its Little Window the same way.
+home
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+budget rss=900 stalls50=12
+niche://open?url=${PAGE}
+expect-log loaded 127.0.0.1
+niche://debug?cdp=Runtime.evaluate&params={"expression":"document.body.insertAdjacentHTML(`afterbegin`,`<a target=_blank style=position:fixed;left:0;top:0;width:200px;height:60px;display:block;background:red href=/held.dmg>file</a>`)"}
+wait 1
+niche://debug?cdp=Input.dispatchMouseEvent&params={"type":"mousePressed","x":40,"y":30,"button":"left","clickCount":1}
+niche://debug?cdp=Input.dispatchMouseEvent&params={"type":"mouseReleased","x":40,"y":30,"button":"left","clickCount":1}
+expect-log Download finished from a http: address
+expect-log closed: it only downloaded a file
+niche://debug?downloadsList=tab
+expect-log downloads\[tab\] 1 rows: finished clearable=true
+
+# The page that was clicked is in front again, and still answers.
+niche://debug?cdp=Runtime.evaluate&params={"expression":"document.title=`still here`"}
+wait 1
+
+# From another app: the Little Window has nothing to show either.
+niche://open?url=${PAGE}/../held.dmg&little=1
+expect-log Little Window closed: it only downloaded a file
+wait 1
+niche://debug?littles=none
+expect-log littles none: none
+niche://debug?downloadsList=both
+expect-log downloads\[both\] 2 rows: finished finished clearable=true
+niche://debug?checkStore=1

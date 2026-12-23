@@ -8,6 +8,8 @@ final class TabRuntime {
     let tabID: UUID
     let browser: NicheBrowser
     var progress: Double = 0
+    /// A page has been shown here since the browser was made (DownloadOnlyPage).
+    var hadPage = false
     var themeColor: String = ""
     /// What the page paints behind its content ("#RRGGBB", "" until reported).
     var backgroundColor: String = ""
@@ -79,6 +81,8 @@ protocol BrowserManagerDelegate: AnyObject {
     func browserManagerHandleKey(_ event: NSEvent) -> Bool
     func browserManagerHandleUnhandledKey(_ event: NSEvent) -> Bool
     func browserManagerFocusedBrowser(_ tabID: UUID)
+    /// The tab's link was a file: it downloads, and the tab never had a page.
+    func browserManagerTabOnlyDownloaded(_ tabID: UUID)
     /// The page closed itself (window.close()).
     func browserManagerPageClosedTab(_ tabID: UUID)
     /// An extension asked for this tab to be in front (chrome.tabs.update with active: true),
@@ -1247,6 +1251,7 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         // Start-up phases: firstPageShown, then the page's navigation committed, then loaded.
         if committed, id == visibleTabID { Perf.phase("firstPageCommitted") }
         if committed {
+            runtimes[id]?.hadPage = true
             shareTheme(id, with: browser)
             applyBoost(to: browser, clearing: false)
         }
@@ -1578,6 +1583,7 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         // The delegate reads it during the call: Tidy Downloads names the file from that tab.
         downloadSourceTab = tabID(of: browser)
         delegate?.browserManager(download: download)
+        if let id = downloadSourceTab, let rt = runtimes[id], !rt.hadPage { delegate?.browserManagerTabOnlyDownloaded(id) }
         downloadSourceTab = nil
     }
 

@@ -130,6 +130,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private(set) var browser: NicheBrowser?
     /// The page (a video) is in element fullscreen.
     private var pageFullscreen = false
+    /// A page has been shown here (DownloadOnlyPage).
+    private var hadPage = false
     private let shell: LittleShellView
     private var favicon: NSImage?
     private var promoted = false
@@ -1341,7 +1343,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         syncSlowResponse(browser)
     }
 
-    func browser(_ browser: NicheBrowser, didChangeCommittedLoad committed: Bool) { syncSlowResponse(browser) }
+    func browser(_ browser: NicheBrowser, didChangeCommittedLoad committed: Bool) {
+        if committed { hadPage = true }
+        syncSlowResponse(browser)
+    }
 
     /// As in a browser window (MainWindowController.syncSlowResponse): ten seconds without the
     /// page's first response puts it in the toast, with Stop Loading. `reporting`: the page whose
@@ -1486,7 +1491,18 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         return app.handleUnhandledKey(event)
     }
-    func browser(_ browser: NicheBrowser, didUpdateDownload download: NicheDownloadInfo) { app.main.browserManager(download: download) }
+    func browser(_ browser: NicheBrowser, didUpdateDownload download: NicheDownloadInfo) {
+        app.main.browserManager(download: download)
+        guard !hadPage else { return }
+        // The link was a file: nothing will ever show here (DownloadOnlyPage). A turn later, as this is
+        // Chromium's report from the browser that goes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.browser === browser, DownloadOnlyPage.closes(hadPage: self.hadPage, isKept: false) else { return }
+            NicheLog.note("Little Window closed: it only downloaded a file")
+            self.closeWindow()
+        }
+    }
+
 
     func browser(_ browser: NicheBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) {
         // The main window's sheet. A quiet notification deny here would save a block for the
@@ -1498,6 +1514,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     func browserDidClose(_ browser: NicheBrowser) {
         browser.containerView.removeFromSuperview()
+        // A download it started goes on out of sight (NicheBrowser.park) after this controller is gone:
+        // the browser window hears how it ends.
+        browser.delegate = app.main.browsers
         guard self.browser === browser else { return }
         self.browser = nil
         if let window, window.isVisible {

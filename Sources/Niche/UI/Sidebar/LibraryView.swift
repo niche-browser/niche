@@ -1038,7 +1038,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         case .finished(let e):
             download = e
             image = DownloadHistory.shared.thumbnail(for: e.path)
-            detail.stringValue = Self.age.localizedString(for: min(e.date, Date()), relativeTo: Date())
+            detail.stringValue = DownloadRow.subtitle(listed.state, now: Date(), size: DownloadHistory.shared.size(of: e.path))
             progress.show(nil)
         case .live(let l):
             download = nil

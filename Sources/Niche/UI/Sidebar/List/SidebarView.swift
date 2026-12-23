@@ -21,7 +21,6 @@ final class SidebarView: NSView {
     private let pager: SpacePagerView
     private let trayHost: DownloadsTrayView
     private let player: NowPlayingTrayView
-    private let trayMask = CAGradientLayer()
     private let bannerHost = UpdateBannerView()
     private let dock: SpaceDockView
     private var libraryHost: LibraryView?
@@ -45,8 +44,6 @@ final class SidebarView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         pager.wantsLayer = true
-        trayMask.startPoint = CGPoint(x: 0.5, y: 0)
-        trayMask.endPoint = CGPoint(x: 0.5, y: 1)
         for v in [topBar, pager, player, trayHost, bannerHost, dock] as [NSView] { tabs.addSubview(v) }
         addSubview(tabs)
         player.onCountChange = { [weak self] in self?.needsLayout = true }
@@ -140,7 +137,6 @@ final class SidebarView: NSView {
             libraryHost?.palette = palette
         }
         self.bannerHeight = bannerHeight
-        // layout() redraws the mask from the list's new frame (needsLayout below).
         showLibrary(library)
         needsLayout = true
     }
@@ -149,25 +145,6 @@ final class SidebarView: NSView {
 
     /// `niche://debug?downloadsHover=<row>` (DownloadsTrayView.debugHover).
     func debugHoverDownload(row: Int) { trayHost.debugHover(row: row) }
-
-    /// DownloadsTrayMask: the tab list is hidden from 3 pt under the top of the downloads list's view
-    /// and fades back in over the 170 pt above that.
-    private func updateTrayMask(open: Bool, rows: Int) {
-        let h = max(pager.bounds.height, 1)
-        // The list opens over the player's resting cards (SidebarBottom), so it can reach below the tab list.
-        let clearTop = min(h, max(0, trayHost.frame.minY - pager.frame.minY + DownloadsTrayMetrics.maskLead))
-        let fadeTop = max(0, clearTop - DownloadsTrayMetrics.fade)
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(open ? Design.Motion.standard : Design.Motion.fast)
-        if !open { CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut)) }
-        trayMask.frame = pager.bounds
-        trayMask.locations = [0, NSNumber(value: Double(fadeTop / h)), NSNumber(value: Double(clearTop / h)), 1]
-        let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor
-        trayMask.colors = open ? [opaque, opaque, clear, clear] : [opaque, opaque, opaque, opaque]
-        CATransaction.commit()
-        if pager.layer?.mask !== trayMask { pager.layer?.mask = trayMask }
-        trayHost.isHidden = rows == 0
-    }
 
     /// The Library's arrival, as short as Arc's.
     private static let libraryIn: TimeInterval = 0.05
@@ -294,7 +271,7 @@ final class SidebarView: NSView {
         // The player rests where the list ends and takes that room from it; opened, it grows over the list.
         // The downloads list opens over the player's place and the player gives way (SidebarBottom).
         let rows = DownloadHistory.shared.recent.count
-        let trayH = rows == 0 ? 0 : DownloadsTrayMetrics.listHeight(rows: rows) + DownloadsTrayMetrics.overhang
+        let trayH = rows == 0 ? 0 : DownloadsTrayMetrics.listHeight(rows: rows)
         let bottom = SidebarBottom(areaBottom: bannerTop, playerRest: NowPlayingMetrics.restHeight(cards: player.shownCount),
                                    trayHeight: trayH, trayOpen: ui.downloadsListOpen,
                                    buttonTop: dock.frame.minY + (dockH - SpaceDockView.librarySide) / 2)
@@ -304,7 +281,7 @@ final class SidebarView: NSView {
         // The view reaches down to the Library button, so the gap under the list keeps the pointer.
         trayHost.listHeight = trayH
         trayHost.frame = NSRect(x: 0, y: bottom.trayTop, width: b.width, height: bottom.trayHoverBottom - bottom.trayTop)
-        updateTrayMask(open: ui.downloadsListOpen, rows: rows)
+        trayHost.isHidden = rows == 0
         if renameCard?.layer?.animationKeys()?.isEmpty ?? true { layoutRenameCard() }
     }
 }

@@ -44,11 +44,12 @@ public enum DownloadRow {
     public enum Detail: Sendable { case full, compact, brief }
 
     /// The line under the file name: progress and speed while it runs, Arc's failure text, or
-    /// how long ago it finished ("54 seconds ago").
+    /// how long ago it finished ("6 minutes ago").
     ///
     /// A running download says how long it still takes once that can be told (a size and a speed).
     /// How much of the rest fits depends on the room (`Detail`).
-    public static func subtitle(_ state: State, now: Date, detail: Detail = .full) -> String {
+    /// A finished one says how big the file is (`size`, when known) and how long ago it came.
+    public static func subtitle(_ state: State, now: Date, detail: Detail = .full, size: Int64? = nil) -> String {
         switch state {
         case let .downloading(received, total, speed):
             let left = timeLeft(received: received, total: total, bytesPerSecond: speed)
@@ -66,8 +67,12 @@ public enum DownloadRow {
         case let .held(danger): return detail == .brief ? danger.brief : danger.subtitle
         case .blocked(.insecure?): return "Insecure download blocked"
         case .blocked: return "Blocked"
-        // At least a second: a row read just as it finished said "in 0 seconds".
-        case let .finished(at): return age.localizedString(fromTimeInterval: -max(1, now.timeIntervalSince(at)))
+        case let .finished(at):
+            // A minute of "Just now": seconds counting up pull the eye to a file that is done.
+            let ago = now.timeIntervalSince(at)
+            let when = ago < 60 ? "Just now" : age.localizedString(fromTimeInterval: -ago)
+            guard let size, detail != .brief else { return when }
+            return bytes(size) + " · " + when
         }
     }
 

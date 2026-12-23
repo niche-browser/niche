@@ -1784,6 +1784,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     func browserManagerPageClosedTab(_ tabID: UUID) { closeTab(tabID) }
 
+    /// The empty tab goes and the page its link was on is in front again; the browser lives on out of
+    /// sight until the file is there (NicheBrowser.park). Not to the Archive: opening it again from
+    /// there would only download the file again.
+    func browserManagerTabOnlyDownloaded(_ tabID: UUID) {
+        // A turn later: this is Chromium's report on the download, from the browser that goes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let rt = self.browsers.runtime(for: tabID), self.store.item(tabID) != nil,
+                  DownloadOnlyPage.closes(hadPage: rt.hadPage, isKept: self.store.isPinned(tabID) || self.store.paneTabIDs(for: tabID).count > 1) else { return }
+            NicheLog.note("tab \(tabID.uuidString.prefix(8)) closed: it only downloaded a file")
+            self.store.archiveTab(tabID, reason: .manual, remembered: false)
+        }
+    }
+
     /// An extension brought one of this window's tabs to the front (SwitchyOmega's Options with
     /// its settings tab already open): selected, as in Arc (GitHub #38). A page that asked
     /// (Chromium allows that after a click on its notification, or from its opener) also

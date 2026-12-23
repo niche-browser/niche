@@ -2187,7 +2187,9 @@ public:
             record.target = args->GetString(1).ToString();
             const std::string danger = args->GetString(2).ToString(), insecure = args->GetString(3).ToString();
             // "silent": Chrome dropped it; it arrives blocked ("Insecure download blocked"), nothing to keep.
-            record.danger = !danger.empty() ? danger : (!insecure.empty() ? "insecure" : "");
+            // Over http says more than the kind of file it is, which alone is kept without asking
+            // (DownloadSafetyPolicy.shouldAutoKeep): a .dmg from an http site went through unseen.
+            record.danger = !insecure.empty() && (danger.empty() || danger == "file") ? "insecure" : danger;
             record.blocked = args->GetBool(4);
             return true;
         }
