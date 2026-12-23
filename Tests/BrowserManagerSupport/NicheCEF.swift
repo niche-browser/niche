@@ -9,7 +9,7 @@ public protocol NicheBrowserDelegate: AnyObject {
     func browser(_ browser: NicheBrowser, didChangeLoading loading: Bool, canGoBack: Bool, canGoForward: Bool)
 }
 
-public final class NicheDownloadInfo {}
+public final class NicheDownloadInfo { public init() {} }
 
 @objc public enum NicheLinkWindow: Int { case new, incognito, little }
 

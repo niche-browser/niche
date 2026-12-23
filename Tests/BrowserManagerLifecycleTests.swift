@@ -124,6 +124,7 @@ enum BrowserManagerLifecycleTests {
         await playerMediaSessionCase()
         pageColoursCase()
         extensionPageRetryCase()
+        downloadOnlyTabCase()
         await sleepCase("malformed or missing replies cannot authorize sleeping", reply: nil) { _, _ in }
         await pageProbeCase()
         await pageEngineCase()
@@ -1285,6 +1286,27 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    /// A link that opened a tab and turned out to be a file: the window hears that nothing was ever
+    /// shown there, and closes it (DownloadOnlyPage). A download from a page says nothing of the kind.
+    @MainActor
+    private static func downloadOnlyTabCase() {
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: ManualScheduler())
+        let observer = Observer()
+        manager.delegate = observer
+        let empty = store.createTab(url: "https://example.test/file.zip").id
+        let rt = manager.ensureRuntime(for: empty)!
+        manager.browser(rt.browser, didUpdateDownload: NicheDownloadInfo())
+        expect(observer.onlyDownloaded == [empty], "a tab that shows no page before its download is reported")
+        let page = store.createTab(url: "https://example.test/").id
+        let shown = manager.ensureRuntime(for: page)!
+        manager.browser(shown.browser, didChangeCommittedLoad: true)
+        manager.browser(shown.browser, didChangeCommittedLoad: false)
+        manager.browser(shown.browser, didUpdateDownload: NicheDownloadInfo())
+        expect(observer.onlyDownloaded == [empty], "a download from a tab that has shown a page leaves it be")
+        manager.closeAll()
+    }
+
     @MainActor
     private static func drainMainQueue() async {
         await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
@@ -1309,6 +1331,8 @@ private final class Observer: BrowserManagerDelegate {
     func browserManager(statusMessage: String) {}
     func browserManager(findMatches count: Int, activeMatch: Int) {}
     func browserManager(download: NicheDownloadInfo) {}
+    var onlyDownloaded: [UUID] = []
+    func browserManagerTabOnlyDownloaded(_ tabID: UUID) { onlyDownloaded.append(tabID) }
     func browserManager(fullscreen: Bool, tabID: UUID) {}
     func browserManagerDevToolsHost(for tabID: UUID) -> NSView? { nil }
     func browserManagerDevToolsChanged() {}
