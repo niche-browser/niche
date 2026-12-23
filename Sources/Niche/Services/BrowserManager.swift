@@ -210,8 +210,25 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         byBrowser[ObjectIdentifier(rt.browser)] = rt.tabID
         // CEF creates the page window inside NicheBrowser's init, before the tab is known here,
         // so didCreateHostWindow could not place it: a background tab's window stayed shown.
-        if rt.browser.hostWindow != nil { delegate?.browserManagerPageWindowsChanged(focus: false) }
+        if rt.browser.hostWindow != nil {
+            sizeNewPage(rt.browser)
+            delegate?.browserManagerPageWindowsChanged(focus: false)
+        }
     }
+
+    /// Chromium makes a page's window 10 pt wide and the shell sizes only the pages it shows. A tab opened
+    /// in the background loaded at that size: sites laid themselves out for it, again when the tab was
+    /// shown, and one that focuses its player as it loads came up scrolled. It loads as large as the
+    /// page in front.
+    private func sizeNewPage(_ browser: NicheBrowser) {
+        guard let host = browser.hostWindow, host.frame.width <= Self.unsizedWidth else { return }
+        let front = visibleRuntime?.browser.hostWindow.flatMap { $0 === host ? nil : $0.frame }
+        let area = front ?? container.window?.convertToScreen(container.convert(container.bounds, to: nil)) ?? container.bounds
+        if area.width > Self.unsizedWidth { host.setFrame(area, display: false) }
+    }
+
+    /// The width NicheCEF asks for (GetInitialBounds). Chromium makes the window as tall as its toolbar.
+    private static let unsizedWidth: CGFloat = 10
 
     /// Gives up a tab's live page so another window can show it. Its DevTools close:
     /// their window belongs to this one.
@@ -481,6 +498,7 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
         if let id = tabID(of: browser) {
             ExtensionActions.shared.noteBrowserCreated(browser, tab: id)
         }
+        sizeNewPage(browser)
         delegate?.browserManagerPageWindowsChanged(focus: tabID(of: browser) == visibleTabID)
     }
 

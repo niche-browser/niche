@@ -1,9 +1,9 @@
 import AppKit
 import ObjectiveC
 
-/// Chromium's page view lives in the pane card instead of a child window of its own. One window and one Core Animation tree, so the page moves,
-/// resizes and animates with the card, and clicks and keys reach it without making another
-/// window key.
+/// Chromium's page view lives in the pane card instead of a child window of its own. One window
+/// and one Core Animation tree, so the page moves, resizes and animates with the card, and clicks
+/// and keys reach it without making another window key.
 ///
 /// CEF only makes Chrome-style browsers (extensions, Chrome's DevTools) inside its own
 /// window, so that window stays: empty, click-through, never key, laid over the card as

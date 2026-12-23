@@ -125,6 +125,7 @@ enum BrowserManagerLifecycleTests {
         pageColoursCase()
         extensionPageRetryCase()
         downloadOnlyTabCase()
+        backgroundPageSizeCase()
         await sleepCase("malformed or missing replies cannot authorize sleeping", reply: nil) { _, _ in }
         await pageProbeCase()
         await pageEngineCase()
@@ -1283,6 +1284,33 @@ enum BrowserManagerLifecycleTests {
         manager.browser(other.browser, didFailLoadingURL: url, errorCode: -20)
         clock.advance(by: 60)
         expect(other.browser.loads.isEmpty, "an extension that is off in the tab's profile is not retried")
+        manager.closeAll()
+    }
+
+    /// A tab opened in the background loads at the size it will be shown at. Its Chrome window starts
+    /// at 10 x 38: sites laid themselves out for that, and a player taking the focus scrolled there.
+    @MainActor
+    private static func backgroundPageSizeCase() {
+        let store = SidebarStore()
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: container, clock: ManualScheduler())
+        func tinyWindow() -> NSWindow {
+            NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 38), styleMask: .borderless, backing: .buffered, defer: true)
+        }
+        let first = store.createTab(url: "https://example.test/").id
+        let shown = manager.ensureRuntime(for: first)!
+        shown.browser.hostWindow = tinyWindow()
+        manager.browser(shown.browser, didCreateHostWindow: shown.browser.hostWindow!)
+        expect(shown.browser.hostWindow!.frame.size == container.bounds.size, "with no page in front a new page gets the page area's size")
+        manager.show(first, focus: false)
+        shown.browser.hostWindow!.setFrame(NSRect(x: 40, y: 50, width: 900, height: 700), display: false)
+        let behind = manager.ensureRuntime(for: store.createTab(url: "https://example.test/watch").id)!
+        behind.browser.hostWindow = tinyWindow()
+        manager.browser(behind.browser, didCreateHostWindow: behind.browser.hostWindow!)
+        expect(behind.browser.hostWindow!.frame == NSRect(x: 40, y: 50, width: 900, height: 700), "a background page is as large as the one in front")
+        behind.browser.hostWindow!.setFrame(NSRect(x: 0, y: 0, width: 500, height: 400), display: false)
+        manager.browser(behind.browser, didCreateHostWindow: behind.browser.hostWindow!)
+        expect(behind.browser.hostWindow!.frame.width == 500, "a page that has a size keeps it")
         manager.closeAll()
     }
 

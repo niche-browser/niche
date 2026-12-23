@@ -231,7 +231,7 @@ and the window tint (`PagedGradientView`) in Core Animation, and SwiftUI keeps t
 space header, top bar and dock.
 
 Pages are embedded in their pane cards (`EmbeddedPages.swift`), in browser windows and
-Little Windows alike: Chromium's page views move from their Chrome window into the card, and the Chrome
+Little Windows (a Peek is one) alike: Chromium's page views move from their Chrome window into the card, and the Chrome
 window stays behind empty, click-through and never key. A page laid over a window instead of in it
 could end up above the window's own frame, which hid a Little Window's traffic lights and took its
 clicks. Pages go back into their window while DevTools is open.
