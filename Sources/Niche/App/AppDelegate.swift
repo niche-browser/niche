@@ -1734,6 +1734,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             key.performClose(nil)
             return
         }
+        // So do DevTools in a window of their own: ⌘W closed the page's tab behind them.
+        if ["closeTab", "closeWindow"].contains(id), let front = NSApp.keyWindow ?? windowsFrontToBack.first(where: { !($0 is NSPanel) || $0 is LittleWindow }),
+           FloatingDevTools.isWindow(front) {
+            front.performClose(nil)
+            return
+        }
         // A key Little Window takes the page/window actions first (⌘W, ⌘L, ⌘R…).
         if let little = keyLittleWindow, little.handle(action: id) { return }
         let current = store.selectedTabID

@@ -1,0 +1,20 @@
+# A Little Window's DevTools open in a window of their own (they came up 10 pt wide in the screen's
+# corner), Close Window closes them and not the page or the tab behind, and Open in Space carries the
+# page over as it is, at the tab's size.
+budget rss=900 stalls50=40
+pace 0.5
+niche://open?little=1&url=${PAGE}?n=signin
+wait 2
+niche://debug?target=little&cdp=Runtime.evaluate&params={"expression":"window.mark = 'kept'","userGesture":true}
+niche://action/devTools
+expect-log DevTools floating 1100x7
+niche://action/closeWindow
+wait 2
+niche://debug?littles=devclosed
+expect-log Niche littles devclosed: framed \S+n=signin$
+niche://action/promoteLittleWindow
+wait 2
+niche://debug?littles=promoted
+expect-log Niche littles promoted: none$
+niche://debug?cdp=Runtime.evaluate&params={"expression":"window.mark + ' ' + (innerWidth > 600)"}
+expect-log "value":"kept true"

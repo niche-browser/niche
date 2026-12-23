@@ -1407,9 +1407,17 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
     func browser(_ browser: NicheBrowser, didChangeStatusMessage message: String) {}
 
-    // Little windows never dock DevTools (CEF opens its own window for them).
+    // Little windows never dock DevTools: they get a window of their own.
+    func browserFloatsDevTools(_ browser: NicheBrowser) -> Bool { true }
     func browser(_ browser: NicheBrowser, devToolsPageBounds bounds: NSRect) {}
-    func browser(_ browser: NicheBrowser, devToolsDocked docked: Bool) {}
+    func browser(_ browser: NicheBrowser, devToolsDocked docked: Bool) {
+        // The frontend is up: it makes room for the title bar.
+        guard browser === self.browser, let w = devToolsWindow else { return }
+        FloatingDevTools.setTitleBarInset(w, for: browser)
+        NicheLog.note("DevTools floating \(Int(w.frame.width))x\(Int(w.frame.height))")
+    }
+    /// The page's DevTools, floating.
+    private weak var devToolsWindow: NSWindow?
     func browser(_ browser: NicheBrowser, didChangeFullscreen fullscreen: Bool) {
         guard let window, !isPeek else { return }
         pageFullscreen = fullscreen
@@ -1469,7 +1477,14 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func devToolsHostView(for browser: NicheBrowser) -> NSView? { nil }
-    func browser(_ browser: NicheBrowser, didCreateDevToolsView view: NSView) {}
+    func browser(_ browser: NicheBrowser, didCreateDevToolsView view: NSView) {
+        guard let window, browser === self.browser, let w = view.window else { return }
+        devToolsWindow = w
+        FloatingDevTools.float(w, for: browser, over: window.frame)
+        // Over this window, which floats above browser windows until it is used.
+        w.level = window.level
+        if HitchMonitor.background, !NSApp.isActive { w.orderFront(nil) } else { w.makeKeyAndOrderFront(nil) }
+    }
     func browser(_ browser: NicheBrowser, didCreateHostWindow window: NSWindow) {
         attachHostWindow(window)
         if hasPage || isPopupHost, self.window?.isKeyWindow == true || window.isKeyWindow { focusPage() }

@@ -1659,7 +1659,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             w.backgroundColor = .clear
             window.addChildWindow(w, ordered: .above)
             fillContentView(w)
-            if selfDock { setDevToolsTitleBarInset(nil, tab: tab) }
+            if selfDock { FloatingDevTools.setTitleBarInset(nil, for: browsers.runtime(for: tab)?.browser) }
         }
         updateDevToolsCorners(w, tab: tab)
     }
@@ -1693,42 +1693,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             return
         }
         window.removeChildWindow(w)
-        // A normal titled window, like Chrome's undocked "DevTools - <url>" (the
-        // frontend draws under a real title bar; attach strips all of this again).
-        w.styleMask.remove(.fullSizeContentView)
-        w.styleMask.insert([.titled, .closable, .miniaturizable, .resizable])
-        ChromiumWindowCorners.setSquare(false, for: w)
-        ChromiumChildHover.setDocked(false, for: w)
-        w.titlebarAppearsTransparent = false
-        w.titleVisibility = .visible
-        if let url = browsers.runtime(for: tab)?.browser.currentURL, !url.isEmpty {
-            w.title = "DevTools - " + url.replacingOccurrences(of: "^[a-z]+://", with: "", options: .regularExpression)
-        }
-        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { w.standardWindowButton(type)?.isHidden = false }
-        w.hasShadow = true
-        w.isMovable = true
-        w.isOpaque = true
-        w.backgroundColor = .windowBackgroundColor
-        if let cv = w.contentView {
-            cv.layer?.cornerRadius = .zero
-            cv.layer?.masksToBounds = false
-        }
-        let f = window.frame
-        let size = NSSize(width: min(1100, f.width * 0.8), height: min(760, f.height * 0.8))
-        w.setFrame(NSRect(x: f.midX - size.width / 2 + 40, y: f.midY - size.height / 2 - 20, width: size.width, height: size.height), display: true)
-        setDevToolsTitleBarInset(w, tab: tab)
+        FloatingDevTools.float(w, for: browsers.runtime(for: tab)?.browser, over: window.frame)
         w.makeKeyAndOrderFront(nil)
-    }
-
-    /// CEF's frame view keeps a frameless window's content view at full window size, so
-    /// the undocked window's title bar covers the top of the frontend; move the
-    /// frontend's layout down by the title bar's height instead (0 when docked).
-    private func setDevToolsTitleBarInset(_ w: NSWindow?, tab: UUID) {
-        let inset = w.map { max(0, $0.frame.height - $0.contentLayoutRect.height) } ?? 0
-        let css = inset > 0 ? "body{margin-top:\(Int(inset))px!important;height:calc(100% - \(Int(inset))px)!important}" : ""
-        browsers.runtime(for: tab)?.browser.executeJavaScript("(function(){var s=document.getElementById('niche-titlebar-inset');"
-            + "if(!s){s=document.createElement('style');s.id='niche-titlebar-inset';document.head.appendChild(s);}"
-            + "s.textContent='\(css)';})();", inDevTools: true)
     }
 
     /// Page windows go above the DevTools windows (each spans its pane's body when the

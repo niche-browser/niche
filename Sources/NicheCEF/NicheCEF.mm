@@ -1137,7 +1137,10 @@ public:
         if (!frame->IsMain()) return;
         NicheDevToolsLog(@"OnLoadEnd %s", frame->GetURL().ToString().c_str());
         if (host_) Prepare(browser, frame);
-        else if (NicheBrowser* o = owner_; o && IsFrontend(frame->GetURL().ToString())) [o runDevToolsAction];
+        else if (NicheBrowser* o = owner_; o && IsFrontend(frame->GetURL().ToString())) {
+            [o runDevToolsAction];
+            [o.delegate browser:o devToolsDocked:NO];
+        }
     }
 
     static bool IsFrontend(const std::string& url) {
@@ -1873,7 +1876,8 @@ public:
                                bool* use_default_window) override {
         NicheBrowser* o = owner_;
         if (!o) return;
-        client = new DevToolsClient(NSZeroRect, o, o.containerView);
+        BOOL floats = [o.delegate respondsToSelector:@selector(browserFloatsDevTools:)] && [o.delegate browserFloatsDevTools:o];
+        client = new DevToolsClient(NSZeroRect, o, floats ? nil : o.containerView);
         *use_default_window = false;
     }
 

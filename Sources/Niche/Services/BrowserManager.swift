@@ -171,6 +171,8 @@ final class BrowserManager: NSObject, @preconcurrency NicheBrowserDelegate {
     func adopt(_ browser: NicheBrowser, for tabID: UUID, from origin: String = "a Little Window's") -> TabRuntime {
         if let host = browser.hostWindow, let parent = host.parent { parent.removeChildWindow(host) }
         browser.containerView.removeFromSuperview()
+        // They float for the window it leaves; here they dock.
+        if browser.hasDevTools { browser.closeDevTools() }
         browser.delegate = self
         let rt = register(browser: browser, tabID: tabID)
         log(tabID, "takes over \(origin) page")

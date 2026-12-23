@@ -238,6 +238,11 @@ clicks. Pages go back into their window while DevTools is open.
 `NICHE_EMBED_PAGES=0` (or `defaults write com.niche.browser embedPages -bool NO`) keeps pages in
 their own child windows, for comparing the two.
 
+A page's Chrome window is made 10 pt wide. A tab opened in the background is given the size of the
+page in front as it is made (`BrowserManager.sizeNewPage`), so sites lay themselves out once and for
+the right width. A Little Window's DevTools never dock: they float (`FloatingDevTools`), as a tab's
+do once undocked.
+
 A hidden Chrome window must have nothing to do. Anything Chromium shows in it (a pinned extension's
 button in its toolbar, say) lays it out again on every frame, for every open page, and the main
 thread is Chromium's UI thread too: pages stop answering. The `idle-cost` scenario watches for it.
